@@ -3,7 +3,7 @@ name = "spuer"
 version = "0.1.0"
 description = "Reconcile source positions with reported fund totals"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = ["pandas>=3.1,<4"]
 
 [dependency-groups]
 dev = ["pytest>=8.4,<10", "ruff==0.16.5"]
