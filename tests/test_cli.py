@@ -86,3 +86,27 @@ def test_cli_rejects_an_invalid_input_without_a_partial_report(tmp_path):
     assert result.returncode == 2
     assert result.stdout == b""
     assert b"totals.csv:2: reported_total" in result.stderr
+
+
+def test_bundled_example_has_all_four_outcomes():
+    example = ROOT / "examples"
+    result = run_spuer(example / "positions.csv", example / "reported_totals.csv")
+
+    assert result.returncode == 1
+    assert result.stderr == b""
+    report = json.loads(result.stdout)
+    assert report["summary"] == {
+        "groups": 4,
+        "matched": 1,
+        "difference": 1,
+        "missing_total": 1,
+        "missing_detail": 1,
+    }
+    assert [(g["fund_id"], g["status"], g["difference"]) for g in report["groups"]] == [
+        ("DEMO-A", "matched", "0.00"),
+        ("DEMO-B", "difference", "-10.00"),
+        ("DEMO-C", "missing_total", None),
+        ("DEMO-D", "missing_detail", None),
+    ]
+    assert report["groups"][3]["calculated_total"] is None
+    assert report["groups"][3]["reported_total"] == "0.00"
