@@ -2,10 +2,11 @@
 
 *Op der richteger Spuer.* — *On the right track.*
 
-Spuer reconciles source positions with independently reported totals. It
-identifies inconsistent amounts and groups missing from either feed. Its
-JSON report records the inputs, comparison rules and source rows for each
-result. The bundled investment fund example uses synthetic data.
+Spuer compares calculated position totals with independently reported
+totals for each fund, reporting date and currency. The JSON report shows
+amount differences and groups missing from either input. It records
+input fingerprints, comparison rules and references to the original
+rows. The bundled investment fund example uses synthetic data.
 
 ## Run the example
 
@@ -18,8 +19,7 @@ uv run --locked --offline python -m spuer examples/positions.csv examples/report
 ```
 
 The command writes the report and exits with status 1 because three of
-the four groups need review. The group key includes the fund, date and
-currency. All example rows use 30 November 2026 and EUR.
+the four groups need review. The example uses 30 November 2026 and EUR.
 
 | Fund | Calculated | Reported | Result |
 | --- | ---: | ---: | --- |
@@ -32,7 +32,7 @@ currency. All example rows use 30 November 2026 and EUR.
 | --- | --- |
 | 0 | All groups matched. |
 | 1 | At least one group needs review. The report is available. |
-| 2 | The command could not read or validate the inputs. See stderr for the error. |
+| 2 | The command rejected its arguments or could not read or validate the inputs. See stderr for details. |
 
 ## Input contract
 
@@ -49,8 +49,8 @@ fund_id,as_of,currency,reported_total
 - Identifiers preserve case and leading zeros. Use up to 64 ASCII
   letters, digits, dots, underscores or hyphens, beginning with a letter
   or digit. A position ID must be unique within its fund and date.
-- Dates use `YYYY-MM-DD`. The two-decimal currencies in this example
-  are EUR, GBP and USD. Spuer compares each currency separately.
+- Dates use `YYYY-MM-DD`. Spuer accepts EUR, GBP and USD and compares
+  each currency separately.
 - Amounts have up to ten whole digits and exactly two decimal places,
   with an optional minus sign. Spuer adds integer minor units and uses
   zero tolerance.
