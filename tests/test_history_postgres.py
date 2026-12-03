@@ -149,6 +149,58 @@ def test_missing_run_reports_its_id(history_db):
     assert f"run {missing_id} was not found".encode() in result.stderr
 
 
+@pytest.mark.parametrize("first_missing_group", [1, 2])
+def test_incomplete_run_does_not_return_a_report(history_db, first_missing_group):
+    run_id = saved_id(cli("spuer", "--save", POSITIONS, TOTALS))
+    history_db.execute(
+        "DELETE FROM reconciliation_groups WHERE run_id = %s AND group_number >= %s",
+        (run_id, first_missing_group),
+    )
+
+    result = cli("spuer.history", run_id)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert (
+        f"run {run_id} has an inconsistent saved group count".encode() in result.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("dsn", "diagnostic"),
+    [
+        pytest.param(" \t ", b"set SPUER_DATABASE_URL", id="whitespace"),
+        pytest.param("postgresql://", b"set SPUER_DATABASE_URL", id="empty-uri"),
+        pytest.param(
+            "\udcff",
+            b"could not connect to PostgreSQL to save the run",
+            id="invalid-utf8",
+        ),
+    ],
+)
+def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diagnostic):
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+
+    for key, value in conninfo_to_dict(os.environ["SPUER_DATABASE_URL"]).items():
+        name = "PGDATABASE" if key == "dbname" else f"PG{key.upper()}"
+        monkeypatch.setenv(name, value)
+    with psycopg.connect() as fallback:
+        assert fallback.execute(
+            "SELECT COUNT(*) FROM reconciliation_runs"
+        ).fetchone() == (0,)
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    result = cli("spuer", "--save", POSITIONS, TOTALS)
+
+    assert history_db.execute(
+        "SELECT COUNT(*) FROM reconciliation_runs"
+    ).fetchone() == (0,)
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert diagnostic in result.stderr
+
+
 def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):
     from psycopg.conninfo import make_conninfo
 

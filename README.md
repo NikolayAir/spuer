@@ -92,6 +92,8 @@ uv run --locked --offline --extra postgres python -m spuer --save \
 Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. Apply
 the same schema there before saving. To use a different local port, set
 `SPUER_POSTGRES_PORT` before starting Compose and use that port in the URL.
+Use `--save` to write the history tables from validated CSV input. The
+history schema and its SQL queries expect reports written by Spuer.
 
 A successful save writes a new run ID to stderr and keeps the original
 JSON and comparison exit status. Repeating the same inputs creates
@@ -105,8 +107,9 @@ Retrieve a report by substituting the saved UUID for `RUN_ID`.
 uv run --locked --offline --extra postgres python -m spuer.history RUN_ID
 ```
 
-Retrieval writes the original JSON and exits with status 0 when it finds
-the run. An unknown run or database error gives exit status 3. Run IDs and
+Retrieval writes the original JSON and exits with status 0 for a complete
+run. It checks the saved group count against the report summary. An unknown
+or incomplete run or a database error gives exit status 3. Run IDs and
 save times live in PostgreSQL separately from the report. Keep the two
 source files to inspect individual rows.
 

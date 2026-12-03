@@ -14,20 +14,25 @@ class HistoryError(RuntimeError):
 
 @contextmanager
 def _connect(action: str):
-    dsn = os.environ.get("SPUER_DATABASE_URL")
-    if not dsn:
-        raise HistoryError("set SPUER_DATABASE_URL to use PostgreSQL history")
+    dsn = os.environ.get("SPUER_DATABASE_URL", "")
+    missing_configuration = "set SPUER_DATABASE_URL to use PostgreSQL history"
+    if not dsn.strip():
+        raise HistoryError(missing_configuration)
 
     try:
         import psycopg
+        from psycopg.conninfo import conninfo_to_dict
     except ImportError as exc:
         raise HistoryError(
             "install the PostgreSQL extra with uv sync --extra postgres"
         ) from exc
 
     try:
+        # A parameterless DSN lets libpq select its connection from the environment.
+        if not any(conninfo_to_dict(dsn).values()):
+            raise HistoryError(missing_configuration)
         connection = psycopg.connect(dsn, connect_timeout=5)
-    except psycopg.Error as exc:
+    except (psycopg.Error, UnicodeError) as exc:
         raise HistoryError(
             f"could not connect to PostgreSQL to {action}. "
             "Check SPUER_DATABASE_URL, server availability and access."
@@ -87,7 +92,14 @@ def load_run(run_id: UUID) -> dict[str, object]:
         ).fetchone()
     if row is None:
         raise HistoryError(f"run {run_id} was not found")
-    return row[0]
+
+    report = row[0]
+    groups = report["groups"]
+    summary = report.get("summary")
+    expected_count = summary.get("groups") if isinstance(summary, dict) else None
+    if not groups or type(expected_count) is not int or len(groups) != expected_count:
+        raise HistoryError(f"run {run_id} has an inconsistent saved group count")
+    return report
 
 
 def main() -> int:
