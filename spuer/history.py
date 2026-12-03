@@ -12,11 +12,44 @@ class HistoryError(RuntimeError):
     """A reconciliation run could not be saved or retrieved."""
 
 
+def _database_conninfo(dsn: str) -> str | None:
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    parameters = conninfo_to_dict(dsn)
+    endpoint_keys = ("host", "hostaddr", "port")
+    # libpq treats empty entries in an endpoint list as defaults.
+    has_endpoint = any(any(parameters.get(key, "").split(",")) for key in endpoint_keys)
+    if not (has_endpoint or parameters.get("dbname") or parameters.get("service")):
+        return None
+
+    has_host = any(parameters.get("host", "").split(","))
+    if has_host and "hostaddr" not in parameters:
+        # An empty hostaddr overrides both service-file and environment defaults.
+        parameters["hostaddr"] = ""
+        dsn = make_conninfo(**parameters)
+
+    service = parameters.get("service", os.environ.get("PGSERVICE"))
+    # Psycopg examines endpoint defaults before libpq applies the service.
+    if service and any(
+        key not in parameters and os.environ.get(f"PG{key.upper()}")
+        for key in endpoint_keys
+    ):
+        raise HistoryError(
+            "a PostgreSQL service cannot use inherited endpoint settings. "
+            "Unset PGHOST, PGHOSTADDR and PGPORT or set the corresponding "
+            "parameters in the connection string."
+        )
+    return dsn
+
+
 @contextmanager
 def _connect(action: str):
-    dsn = os.environ.get("SPUER_DATABASE_URL")
-    if not dsn:
-        raise HistoryError("set SPUER_DATABASE_URL to use PostgreSQL history")
+    dsn = os.environ.get("SPUER_DATABASE_URL", "")
+    missing_configuration = (
+        "set SPUER_DATABASE_URL with a PostgreSQL database name, service or endpoint"
+    )
+    if not dsn.strip():
+        raise HistoryError(missing_configuration)
 
     try:
         import psycopg
@@ -26,8 +59,11 @@ def _connect(action: str):
         ) from exc
 
     try:
-        connection = psycopg.connect(dsn, connect_timeout=5)
-    except psycopg.Error as exc:
+        conninfo = _database_conninfo(dsn)
+        if conninfo is None:
+            raise HistoryError(missing_configuration)
+        connection = psycopg.connect(conninfo, connect_timeout=5)
+    except (psycopg.Error, UnicodeError) as exc:
         raise HistoryError(
             f"could not connect to PostgreSQL to {action}. "
             "Check SPUER_DATABASE_URL, server availability and access."
@@ -87,7 +123,14 @@ def load_run(run_id: UUID) -> dict[str, object]:
         ).fetchone()
     if row is None:
         raise HistoryError(f"run {run_id} was not found")
-    return row[0]
+
+    report = row[0]
+    groups = report["groups"]
+    summary = report.get("summary")
+    expected_count = summary.get("groups") if isinstance(summary, dict) else None
+    if not groups or type(expected_count) is not int or len(groups) != expected_count:
+        raise HistoryError(f"run {run_id} has an inconsistent saved group count")
+    return report
 
 
 def main() -> int:

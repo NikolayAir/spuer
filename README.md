@@ -89,9 +89,32 @@ uv run --locked --offline --extra postgres python -m spuer --save \
   examples/positions.csv examples/reported_totals.csv > report.json
 ```
 
-Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. Apply
-the same schema there before saving. To use a different local port, set
-`SPUER_POSTGRES_PORT` before starting Compose and use that port in the URL.
+Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. It
+accepts `postgresql://` and `postgres://` URIs and libpq keyword/value
+connection strings. Include a database name (`dbname`), a named service
+(`service`), or at least one host, host address or port. Use `service=name`
+to select a profile from a libpq service file. A host in the connection
+string suppresses inherited `hostaddr` from a service file or
+`PGHOSTADDR`. Include `hostaddr` in the string to set an address
+explicitly.
+Empty target settings, credentials and client options alone give a
+configuration error. [libpq connection strings](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING)
+
+For a service selected by `service` or `PGSERVICE`, Spuer rejects non-empty
+`PGHOST`, `PGHOSTADDR` or `PGPORT` settings unless the connection string
+overrides them. Use the profile or the connection string for the endpoint.
+Conflicting configurations exit with status 3 before connecting. When
+using `PGSERVICE`, the connection string still needs an explicit target
+such as `dbname`. Partial targets without a service can use endpoint
+defaults from the environment. Other libpq defaults still apply.
+
+Apply the same schema to the selected database before saving. For a
+different local port, set `SPUER_POSTGRES_PORT` before starting Compose
+and use that port in the URL.
+Use `--save` to write the history tables from validated CSV input.
+Direct SQL inserts, updates and deletions of history rows are outside
+the storage contract. Retrieval and SQL queries expect the report schema
+and field values written by Spuer.
 
 A successful save writes a new run ID to stderr and keeps the original
 JSON and comparison exit status. Repeating the same inputs creates
@@ -105,8 +128,11 @@ Retrieve a report by substituting the saved UUID for `RUN_ID`.
 uv run --locked --offline --extra postgres python -m spuer.history RUN_ID
 ```
 
-Retrieval writes the original JSON and exits with status 0 when it finds
-the run. An unknown run or database error gives exit status 3. Run IDs and
+Retrieval requires a saved run and a non-empty set of groups whose count
+matches the report summary. It returns the original JSON in stored group
+order with exit status 0 and trusts the saved field values and provenance.
+An unknown run, an inconsistent group count or a database error gives
+exit status 3. Run IDs and
 save times live in PostgreSQL separately from the report. Keep the two
 source files to inspect individual rows.
 
@@ -150,7 +176,8 @@ uv run --locked --offline python -m pytest -m 'not postgres'
 
 Run the integration tests with the Compose database and PostgreSQL extra.
 The tests apply the schema in a separate PostgreSQL schema per test.
-The database user needs permission to create schemas.
+The database user needs permission to create schemas. The test connection
+keeps its libpq session options and sets the search path to that schema.
 
 ```sh
 SPUER_TEST_DATABASE_URL="$SPUER_DATABASE_URL" \

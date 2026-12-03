@@ -1,4 +1,5 @@
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,25 +10,54 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def postgres_connection(monkeypatch):
-    test_dsn = os.environ.get("SPUER_TEST_DATABASE_URL")
-    if not test_dsn:
-        pytest.skip("set SPUER_TEST_DATABASE_URL to run PostgreSQL tests")
+    test_dsn = os.environ.get("SPUER_TEST_DATABASE_URL", "")
+    if not test_dsn.strip():
+        message = "Set SPUER_TEST_DATABASE_URL to run PostgreSQL tests"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
 
-    import psycopg
-    from psycopg import sql
-    from psycopg.conninfo import make_conninfo
+    try:
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+    except ImportError:
+        pytest.fail(
+            "Install the PostgreSQL extra to run PostgreSQL tests", pytrace=False
+        )
+
+    from spuer.history import HistoryError, _database_conninfo
 
     schema = f"spuer_test_{uuid4().hex}"
     schema_name = sql.Identifier(schema)
-    test_schema_dsn = make_conninfo(test_dsn, options=f"-c search_path={schema}")
-    with psycopg.connect(test_dsn, autocommit=True) as db:
-        db.execute(sql.SQL("CREATE SCHEMA {}").format(schema_name))
+    with ExitStack() as cleanup:
         try:
-            monkeypatch.setenv("SPUER_DATABASE_URL", test_schema_dsn)
-            with psycopg.connect(test_schema_dsn, autocommit=True) as connection:
-                yield connection
-        finally:
-            db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema_name))
+            conninfo = _database_conninfo(test_dsn)
+            if conninfo is None:
+                pytest.fail(
+                    "Set SPUER_TEST_DATABASE_URL with a database name, service or endpoint",
+                    pytrace=False,
+                )
+            db = cleanup.enter_context(psycopg.connect(conninfo, autocommit=True))
+            db.execute(sql.SQL("CREATE SCHEMA {}").format(schema_name))
+            cleanup.callback(
+                db.execute, sql.SQL("DROP SCHEMA {} CASCADE").format(schema_name)
+            )
+            options = f"{db.info.options} -c search_path={schema}".lstrip()
+            test_schema_dsn = make_conninfo(conninfo, options=options)
+            connection = cleanup.enter_context(
+                psycopg.connect(test_schema_dsn, autocommit=True)
+            )
+        except HistoryError as exc:
+            pytest.fail(str(exc), pytrace=False)
+        except (psycopg.Error, UnicodeError):
+            pytest.fail(
+                "Could not set up PostgreSQL tests. "
+                "Check SPUER_TEST_DATABASE_URL, server access and schema permissions.",
+                pytrace=False,
+            )
+        monkeypatch.setenv("SPUER_DATABASE_URL", test_schema_dsn)
+        yield connection
 
 
 @pytest.fixture

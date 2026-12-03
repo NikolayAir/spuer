@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,6 +13,33 @@ ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = ROOT / "examples" / "positions.csv"
 TOTALS = ROOT / "examples" / "reported_totals.csv"
 pytestmark = pytest.mark.postgres
+
+
+def set_libpq_defaults(monkeypatch):
+    from psycopg.conninfo import conninfo_to_dict
+
+    for key, value in conninfo_to_dict(os.environ["SPUER_DATABASE_URL"]).items():
+        name = "PGDATABASE" if key == "dbname" else f"PG{key.upper()}"
+        monkeypatch.setenv(name, value)
+
+
+def configure_history_service(history_db, monkeypatch, tmp_path, **overrides):
+    settings = {
+        "host": history_db.info.host,
+        "port": history_db.info.port,
+        "dbname": history_db.info.dbname,
+        "options": history_db.info.options,
+        **overrides,
+    }
+    service_file = tmp_path / "pg_service.conf"
+    service_file.write_text(
+        "[spuer-history]\n"
+        + "".join(f"{key}={value}\n" for key, value in settings.items()),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+    for variable in ("PGSERVICE", "PGHOST", "PGHOSTADDR", "PGPORT"):
+        monkeypatch.delenv(variable, raising=False)
 
 
 def cli(module, *args):
@@ -147,6 +175,190 @@ def test_missing_run_reports_its_id(history_db):
     assert result.returncode == 3
     assert result.stdout == b""
     assert f"run {missing_id} was not found".encode() in result.stderr
+
+
+@pytest.mark.parametrize("first_missing_group", [1, 2])
+def test_incomplete_run_does_not_return_a_report(history_db, first_missing_group):
+    run_id = saved_id(cli("spuer", "--save", POSITIONS, TOTALS))
+    history_db.execute(
+        "DELETE FROM reconciliation_groups WHERE run_id = %s AND group_number >= %s",
+        (run_id, first_missing_group),
+    )
+
+    result = cli("spuer.history", run_id)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert (
+        f"run {run_id} has an inconsistent saved group count".encode() in result.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("dsn", "diagnostic"),
+    [
+        pytest.param(" \t ", b"set SPUER_DATABASE_URL", id="whitespace"),
+        pytest.param(
+            "postgresql://", b"set SPUER_DATABASE_URL", id="empty-postgresql-uri"
+        ),
+        pytest.param("postgres://", b"set SPUER_DATABASE_URL", id="empty-postgres-uri"),
+        pytest.param(
+            "postgresql://?connect_timeout=7",
+            b"set SPUER_DATABASE_URL",
+            id="postgresql-uri-without-target",
+        ),
+        pytest.param(
+            "postgres://?application_name=spuer-test",
+            b"set SPUER_DATABASE_URL",
+            id="postgres-uri-without-target",
+        ),
+        pytest.param(
+            "user=spuer sslmode=prefer connect_timeout=7",
+            b"set SPUER_DATABASE_URL",
+            id="keywords-without-target",
+        ),
+        pytest.param(
+            "host='' hostaddr='' port='' dbname='' service='' application_name=spuer-test",
+            b"set SPUER_DATABASE_URL",
+            id="empty-target-values",
+        ),
+        pytest.param(
+            "host=, hostaddr=, port=,", b"set SPUER_DATABASE_URL", id="empty-endpoints"
+        ),
+        pytest.param(
+            "\udcff",
+            b"could not connect to PostgreSQL to save the run",
+            id="invalid-utf8",
+        ),
+    ],
+)
+def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diagnostic):
+    import psycopg
+
+    set_libpq_defaults(monkeypatch)
+    with psycopg.connect() as fallback:
+        assert fallback.execute(
+            "SELECT COUNT(*) FROM reconciliation_runs"
+        ).fetchone() == (0,)
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    result = cli("spuer", "--save", POSITIONS, TOTALS)
+
+    assert history_db.execute(
+        "SELECT COUNT(*) FROM reconciliation_runs"
+    ).fetchone() == (0,)
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert diagnostic in result.stderr
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "dbname",
+        "host",
+        "hosts",
+        "port",
+        "postgresql",
+        "postgres",
+        "service",
+        "inherited-service",
+        "service-host",
+    ],
+)
+def test_explicit_database_target_can_use_libpq_defaults(
+    history_db, monkeypatch, tmp_path, target
+):
+    from psycopg.conninfo import make_conninfo
+
+    set_libpq_defaults(monkeypatch)
+    if target in {"service", "inherited-service", "service-host"}:
+        overrides = {"hostaddr": "invalid-address"} if target == "service-host" else {}
+        configure_history_service(history_db, monkeypatch, tmp_path, **overrides)
+        dsn = "service=spuer-history"
+        if target == "service-host":
+            dsn = make_conninfo(
+                dsn, host=history_db.info.host, port=history_db.info.port
+            )
+            monkeypatch.setenv("PGHOST", str(tmp_path / "unused-socket"))
+            monkeypatch.setenv("PGHOSTADDR", "invalid-address")
+            monkeypatch.setenv("PGPORT", "0")
+        elif target == "inherited-service":
+            monkeypatch.setenv("PGSERVICE", "spuer-history")
+            dsn = make_conninfo(dbname=history_db.info.dbname)
+        monkeypatch.setenv("PGOPTIONS", "-c search_path=pg_catalog")
+    elif target in {"host", "hosts"}:
+        host = history_db.info.host
+        if target == "hosts":
+            host = f"{tmp_path / 'unused-socket'},{host}"
+        dsn = make_conninfo(host=host)
+        monkeypatch.setenv("PGHOSTADDR", "invalid-address")
+    elif target in {"postgresql", "postgres"}:
+        dsn = f"{target}:///{quote(history_db.info.dbname, safe='')}"
+    else:
+        dsn = make_conninfo(**{target: str(getattr(history_db.info, target))})
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    saved = cli("spuer", "--save", POSITIONS, TOTALS)
+    run_id = saved_id(saved)
+
+    assert history_db.execute("SELECT run_id FROM reconciliation_runs").fetchall() == [
+        (run_id,)
+    ]
+    retrieved = cli("spuer.history", run_id)
+    assert (retrieved.returncode, retrieved.stderr, retrieved.stdout) == (
+        0,
+        b"",
+        saved.stdout,
+    )
+
+
+@pytest.mark.parametrize("service_source", ["explicit", "inherited"])
+@pytest.mark.parametrize(
+    ("variable", "profile_available"),
+    [
+        pytest.param("PGHOST", False, id="reachable-inherited-host"),
+        pytest.param("PGHOST", True, id="reachable-profile-host"),
+        pytest.param("PGHOSTADDR", True, id="inherited-address"),
+        pytest.param("PGPORT", True, id="inherited-port"),
+    ],
+)
+def test_service_rejects_inherited_endpoints(
+    history_db, monkeypatch, tmp_path, service_source, variable, profile_available
+):
+    from psycopg.conninfo import make_conninfo
+
+    unavailable_host = str(tmp_path / "unused-socket")
+    profile_host = history_db.info.host if profile_available else unavailable_host
+    configure_history_service(history_db, monkeypatch, tmp_path, host=profile_host)
+    inherited_endpoints = {
+        "PGHOST": unavailable_host if profile_available else history_db.info.host,
+        "PGHOSTADDR": "invalid-address",
+        "PGPORT": "0",
+    }
+    monkeypatch.setenv(variable, inherited_endpoints[variable])
+    dsn = make_conninfo(password="service-test-secret")
+    if service_source == "explicit":
+        dsn = make_conninfo(dsn, service="spuer-history")
+    else:
+        monkeypatch.setenv("PGSERVICE", "spuer-history")
+        dsn = make_conninfo(dsn, dbname=history_db.info.dbname)
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    rejected = (
+        cli("spuer", "--save", POSITIONS, TOTALS),
+        cli("spuer.history", uuid4()),
+    )
+    for result in rejected:
+        assert result.returncode == 3
+        assert result.stdout == b""
+        assert result.stderr == (
+            b"spuer: a PostgreSQL service cannot use inherited endpoint settings. "
+            b"Unset PGHOST, PGHOSTADDR and PGPORT or set the corresponding "
+            b"parameters in the connection string.\n"
+        )
+    for table in ("reconciliation_runs", "reconciliation_groups"):
+        assert history_db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
 
 
 def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):
