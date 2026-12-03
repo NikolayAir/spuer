@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = ROOT / "examples" / "positions.csv"
 TOTALS = ROOT / "examples" / "reported_totals.csv"
 pytestmark = pytest.mark.postgres
+
+
+def set_libpq_defaults(monkeypatch):
+    from psycopg.conninfo import conninfo_to_dict
+
+    for key, value in conninfo_to_dict(os.environ["SPUER_DATABASE_URL"]).items():
+        name = "PGDATABASE" if key == "dbname" else f"PG{key.upper()}"
+        monkeypatch.setenv(name, value)
 
 
 def cli(module, *args):
@@ -170,7 +179,33 @@ def test_incomplete_run_does_not_return_a_report(history_db, first_missing_group
     ("dsn", "diagnostic"),
     [
         pytest.param(" \t ", b"set SPUER_DATABASE_URL", id="whitespace"),
-        pytest.param("postgresql://", b"set SPUER_DATABASE_URL", id="empty-uri"),
+        pytest.param(
+            "postgresql://", b"set SPUER_DATABASE_URL", id="empty-postgresql-uri"
+        ),
+        pytest.param("postgres://", b"set SPUER_DATABASE_URL", id="empty-postgres-uri"),
+        pytest.param(
+            "postgresql://?connect_timeout=7",
+            b"set SPUER_DATABASE_URL",
+            id="postgresql-uri-without-target",
+        ),
+        pytest.param(
+            "postgres://?application_name=spuer-test",
+            b"set SPUER_DATABASE_URL",
+            id="postgres-uri-without-target",
+        ),
+        pytest.param(
+            "user=spuer sslmode=prefer connect_timeout=7",
+            b"set SPUER_DATABASE_URL",
+            id="keywords-without-target",
+        ),
+        pytest.param(
+            "host='' hostaddr='' port='' dbname='' service='' application_name=spuer-test",
+            b"set SPUER_DATABASE_URL",
+            id="empty-target-values",
+        ),
+        pytest.param(
+            "host=, hostaddr=, port=,", b"set SPUER_DATABASE_URL", id="empty-endpoints"
+        ),
         pytest.param(
             "\udcff",
             b"could not connect to PostgreSQL to save the run",
@@ -180,11 +215,8 @@ def test_incomplete_run_does_not_return_a_report(history_db, first_missing_group
 )
 def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diagnostic):
     import psycopg
-    from psycopg.conninfo import conninfo_to_dict
 
-    for key, value in conninfo_to_dict(os.environ["SPUER_DATABASE_URL"]).items():
-        name = "PGDATABASE" if key == "dbname" else f"PG{key.upper()}"
-        monkeypatch.setenv(name, value)
+    set_libpq_defaults(monkeypatch)
     with psycopg.connect() as fallback:
         assert fallback.execute(
             "SELECT COUNT(*) FROM reconciliation_runs"
@@ -199,6 +231,36 @@ def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diag
     assert result.returncode == 3
     assert result.stdout == b""
     assert diagnostic in result.stderr
+
+
+@pytest.mark.parametrize(
+    "target", ["dbname", "host", "port", "postgresql", "postgres", "service"]
+)
+def test_explicit_database_target_can_use_libpq_defaults(
+    history_db, monkeypatch, tmp_path, target
+):
+    from psycopg.conninfo import make_conninfo
+
+    set_libpq_defaults(monkeypatch)
+    if target == "service":
+        service_file = tmp_path / "pg_service.conf"
+        service_file.write_text(
+            f"[spuer-history]\noptions={os.environ['PGOPTIONS']}\n", encoding="utf-8"
+        )
+        monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+        monkeypatch.setenv("PGOPTIONS", "-c search_path=pg_catalog")
+        dsn = "service=spuer-history"
+    elif target in {"postgresql", "postgres"}:
+        dsn = f"{target}:///{quote(history_db.info.dbname, safe='')}"
+    else:
+        dsn = make_conninfo(**{target: str(getattr(history_db.info, target))})
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    run_id = saved_id(cli("spuer", "--save", POSITIONS, TOTALS))
+
+    assert history_db.execute("SELECT run_id FROM reconciliation_runs").fetchall() == [
+        (run_id,)
+    ]
 
 
 def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):

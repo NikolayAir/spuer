@@ -89,11 +89,22 @@ uv run --locked --offline --extra postgres python -m spuer --save \
   examples/positions.csv examples/reported_totals.csv > report.json
 ```
 
-Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. Apply
-the same schema there before saving. To use a different local port, set
-`SPUER_POSTGRES_PORT` before starting Compose and use that port in the URL.
-Use `--save` to write the history tables from validated CSV input. The
-history schema and its SQL queries expect reports written by Spuer.
+Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. It
+accepts `postgresql://` and `postgres://` URIs and libpq keyword/value
+connection strings. Include a database name (`dbname`), a named service
+(`service`), or at least one host, host address or port. Use `service=name`
+to select a profile from a libpq service file. Partial targets use normal
+libpq defaults for omitted database, endpoint and authentication settings.
+Empty target settings, credentials and client options alone give a
+configuration error. [libpq connection strings](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING)
+
+Apply the same schema to the selected database before saving. For a
+different local port, set `SPUER_POSTGRES_PORT` before starting Compose
+and use that port in the URL.
+Use `--save` to write the history tables from validated CSV input.
+Direct SQL inserts, updates and deletions of history rows are outside
+the storage contract. Retrieval and SQL queries expect the report schema
+and field values written by Spuer.
 
 A successful save writes a new run ID to stderr and keeps the original
 JSON and comparison exit status. Repeating the same inputs creates
@@ -107,9 +118,11 @@ Retrieve a report by substituting the saved UUID for `RUN_ID`.
 uv run --locked --offline --extra postgres python -m spuer.history RUN_ID
 ```
 
-Retrieval writes the original JSON and exits with status 0 for a complete
-run. It checks the saved group count against the report summary. An unknown
-or incomplete run or a database error gives exit status 3. Run IDs and
+Retrieval requires a saved run and a non-empty set of groups whose count
+matches the report summary. It returns the original JSON in stored group
+order with exit status 0 and trusts the saved field values and provenance.
+An unknown run, an inconsistent group count or a database error gives
+exit status 3. Run IDs and
 save times live in PostgreSQL separately from the report. Keep the two
 source files to inspect individual rows.
 

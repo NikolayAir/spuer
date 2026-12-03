@@ -12,10 +12,19 @@ class HistoryError(RuntimeError):
     """A reconciliation run could not be saved or retrieved."""
 
 
+def _has_database_target(parameters: dict[str, str]) -> bool:
+    # libpq treats empty entries in an endpoint list as defaults.
+    return any(parameters.get(key) for key in ("dbname", "service")) or any(
+        any(parameters.get(key, "").split(",")) for key in ("host", "hostaddr", "port")
+    )
+
+
 @contextmanager
 def _connect(action: str):
     dsn = os.environ.get("SPUER_DATABASE_URL", "")
-    missing_configuration = "set SPUER_DATABASE_URL to use PostgreSQL history"
+    missing_configuration = (
+        "set SPUER_DATABASE_URL with a PostgreSQL database name, service or endpoint"
+    )
     if not dsn.strip():
         raise HistoryError(missing_configuration)
 
@@ -28,8 +37,7 @@ def _connect(action: str):
         ) from exc
 
     try:
-        # A parameterless DSN lets libpq select its connection from the environment.
-        if not any(conninfo_to_dict(dsn).values()):
+        if not _has_database_target(conninfo_to_dict(dsn)):
             raise HistoryError(missing_configuration)
         connection = psycopg.connect(dsn, connect_timeout=5)
     except (psycopg.Error, UnicodeError) as exc:

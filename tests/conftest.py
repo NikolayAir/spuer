@@ -17,16 +17,26 @@ def postgres_connection(monkeypatch):
             pytest.fail(message, pytrace=False)
         pytest.skip(message)
 
-    import psycopg
-    from psycopg import sql
-    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    try:
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    except ImportError:
+        pytest.fail(
+            "Install the PostgreSQL extra to run PostgreSQL tests", pytrace=False
+        )
+
+    from spuer.history import _has_database_target
 
     schema = f"spuer_test_{uuid4().hex}"
     schema_name = sql.Identifier(schema)
     with ExitStack() as cleanup:
         try:
-            if not any(conninfo_to_dict(test_dsn).values()):
-                pytest.fail("Set SPUER_TEST_DATABASE_URL to a database", pytrace=False)
+            if not _has_database_target(conninfo_to_dict(test_dsn)):
+                pytest.fail(
+                    "Set SPUER_TEST_DATABASE_URL with a database name, service or endpoint",
+                    pytrace=False,
+                )
             test_schema_dsn = make_conninfo(
                 test_dsn, options=f"-c search_path={schema}"
             )
