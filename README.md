@@ -37,6 +37,7 @@ currency. All example rows use 30 November 2026 and EUR.
 ## Input contract
 
 Supply two UTF-8 comma-separated files with these headers in order.
+Each file may start with a UTF-8 byte order mark.
 
 ```csv
 fund_id,as_of,currency,position_id,market_value
@@ -51,20 +52,24 @@ fund_id,as_of,currency,reported_total
   or digit. A position ID must be unique within its fund and date.
 - Dates use `YYYY-MM-DD`. The two-decimal currencies in this example
   are EUR, GBP and USD. Spuer compares each currency separately.
-- Amounts have up to ten whole digits and exactly two decimal places,
-  with an optional minus sign. Spuer adds integer minor units and uses
-  zero tolerance.
+- Amounts have exactly two decimal places and an optional minus sign.
+  The whole part is either `0` or one to ten digits beginning with a
+  non-zero digit. Spuer adds integer minor units and uses zero tolerance.
 - Reported totals must be unique by fund, date and currency. Each file
   may contain up to 100,000 data rows and 16 MiB. Either file can contain
   only its header if the other file contains at least one data row.
 
+Row diagnostics identify the first physical line of a rejected record.
+Invalid UTF-8 diagnostics identify the byte in the original file.
+
 ## Read the report
 
 Schema version 1 records the SHA-256 fingerprint and row count of each
-input, the comparison rules and all groups in key order. Money values are
-decimal strings, and missing values are JSON `null`. The difference is
-the calculated total minus the reported total. Line numbers refer to
-the original input files, with the header on line 1.
+input, the comparison rules and all groups in key order. The fingerprint
+includes the byte order mark when present. Money values are decimal
+strings, and missing values are JSON `null`. The difference is the
+calculated total minus the reported total. Line numbers refer to the
+original input files, with the header on line 1.
 
 With the same file bytes and locked dependencies, rerunning the command
 produces the same report. Retain the original files to inspect the rows
