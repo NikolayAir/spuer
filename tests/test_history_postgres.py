@@ -234,7 +234,17 @@ def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diag
 
 
 @pytest.mark.parametrize(
-    "target", ["dbname", "host", "port", "postgresql", "postgres", "service"]
+    "target",
+    [
+        "dbname",
+        "host",
+        "hosts",
+        "port",
+        "postgresql",
+        "postgres",
+        "service",
+        "service-host",
+    ],
 )
 def test_explicit_database_target_can_use_libpq_defaults(
     history_db, monkeypatch, tmp_path, target
@@ -242,25 +252,40 @@ def test_explicit_database_target_can_use_libpq_defaults(
     from psycopg.conninfo import make_conninfo
 
     set_libpq_defaults(monkeypatch)
-    if target == "service":
+    if target in {"service", "service-host"}:
         service_file = tmp_path / "pg_service.conf"
-        service_file.write_text(
-            f"[spuer-history]\noptions={os.environ['PGOPTIONS']}\n", encoding="utf-8"
-        )
+        profile = f"[spuer-history]\noptions={os.environ['PGOPTIONS']}\n"
+        dsn = "service=spuer-history"
+        if target == "service-host":
+            profile += "hostaddr=invalid-address\n"
+            dsn = make_conninfo(dsn, host=history_db.info.host)
+        service_file.write_text(profile, encoding="utf-8")
         monkeypatch.setenv("PGSERVICEFILE", str(service_file))
         monkeypatch.setenv("PGOPTIONS", "-c search_path=pg_catalog")
-        dsn = "service=spuer-history"
+    elif target in {"host", "hosts"}:
+        host = history_db.info.host
+        if target == "hosts":
+            host = f"{tmp_path / 'unused-socket'},{host}"
+        dsn = make_conninfo(host=host)
+        monkeypatch.setenv("PGHOSTADDR", "invalid-address")
     elif target in {"postgresql", "postgres"}:
         dsn = f"{target}:///{quote(history_db.info.dbname, safe='')}"
     else:
         dsn = make_conninfo(**{target: str(getattr(history_db.info, target))})
     monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
 
-    run_id = saved_id(cli("spuer", "--save", POSITIONS, TOTALS))
+    saved = cli("spuer", "--save", POSITIONS, TOTALS)
+    run_id = saved_id(saved)
 
     assert history_db.execute("SELECT run_id FROM reconciliation_runs").fetchall() == [
         (run_id,)
     ]
+    retrieved = cli("spuer.history", run_id)
+    assert (retrieved.returncode, retrieved.stderr, retrieved.stdout) == (
+        0,
+        b"",
+        saved.stdout,
+    )
 
 
 def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):

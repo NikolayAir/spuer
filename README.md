@@ -93,8 +93,11 @@ Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. It
 accepts `postgresql://` and `postgres://` URIs and libpq keyword/value
 connection strings. Include a database name (`dbname`), a named service
 (`service`), or at least one host, host address or port. Use `service=name`
-to select a profile from a libpq service file. Partial targets use normal
-libpq defaults for omitted database, endpoint and authentication settings.
+to select a profile from a libpq service file. Partial targets use libpq
+defaults for omitted settings. If the connection string includes a host,
+Spuer ignores any inherited `hostaddr` from a service file or
+`PGHOSTADDR`. Include `hostaddr` in the connection string to set the
+address explicitly.
 Empty target settings, credentials and client options alone give a
 configuration error. [libpq connection strings](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING)
 
@@ -136,7 +139,8 @@ uv run --locked --offline python -m pytest -m 'not postgres'
 
 Run the integration tests with the Compose database and PostgreSQL extra.
 The tests apply the schema in a separate PostgreSQL schema per test.
-The database user needs permission to create schemas.
+The database user needs permission to create schemas. The test connection
+keeps its libpq session options and sets the search path to that schema.
 
 ```sh
 SPUER_TEST_DATABASE_URL="$SPUER_DATABASE_URL" \

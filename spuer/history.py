@@ -12,11 +12,22 @@ class HistoryError(RuntimeError):
     """A reconciliation run could not be saved or retrieved."""
 
 
-def _has_database_target(parameters: dict[str, str]) -> bool:
+def _database_conninfo(dsn: str) -> str | None:
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    parameters = conninfo_to_dict(dsn)
     # libpq treats empty entries in an endpoint list as defaults.
-    return any(parameters.get(key) for key in ("dbname", "service")) or any(
-        any(parameters.get(key, "").split(",")) for key in ("host", "hostaddr", "port")
+    has_host = any(parameters.get("host", "").split(","))
+    has_endpoint = has_host or any(
+        any(parameters.get(key, "").split(",")) for key in ("hostaddr", "port")
     )
+    if not (has_endpoint or parameters.get("dbname") or parameters.get("service")):
+        return None
+
+    if has_host and "hostaddr" not in parameters:
+        # An empty hostaddr overrides both service-file and environment defaults.
+        return make_conninfo(dsn, hostaddr="")
+    return dsn
 
 
 @contextmanager
@@ -30,16 +41,16 @@ def _connect(action: str):
 
     try:
         import psycopg
-        from psycopg.conninfo import conninfo_to_dict
     except ImportError as exc:
         raise HistoryError(
             "install the PostgreSQL extra with uv sync --extra postgres"
         ) from exc
 
     try:
-        if not _has_database_target(conninfo_to_dict(dsn)):
+        conninfo = _database_conninfo(dsn)
+        if conninfo is None:
             raise HistoryError(missing_configuration)
-        connection = psycopg.connect(dsn, connect_timeout=5)
+        connection = psycopg.connect(conninfo, connect_timeout=5)
     except (psycopg.Error, UnicodeError) as exc:
         raise HistoryError(
             f"could not connect to PostgreSQL to {action}. "

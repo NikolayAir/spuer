@@ -20,31 +20,31 @@ def postgres_connection(monkeypatch):
     try:
         import psycopg
         from psycopg import sql
-        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from psycopg.conninfo import make_conninfo
     except ImportError:
         pytest.fail(
             "Install the PostgreSQL extra to run PostgreSQL tests", pytrace=False
         )
 
-    from spuer.history import _has_database_target
+    from spuer.history import _database_conninfo
 
     schema = f"spuer_test_{uuid4().hex}"
     schema_name = sql.Identifier(schema)
     with ExitStack() as cleanup:
         try:
-            if not _has_database_target(conninfo_to_dict(test_dsn)):
+            conninfo = _database_conninfo(test_dsn)
+            if conninfo is None:
                 pytest.fail(
                     "Set SPUER_TEST_DATABASE_URL with a database name, service or endpoint",
                     pytrace=False,
                 )
-            test_schema_dsn = make_conninfo(
-                test_dsn, options=f"-c search_path={schema}"
-            )
-            db = cleanup.enter_context(psycopg.connect(test_dsn, autocommit=True))
+            db = cleanup.enter_context(psycopg.connect(conninfo, autocommit=True))
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema_name))
             cleanup.callback(
                 db.execute, sql.SQL("DROP SCHEMA {} CASCADE").format(schema_name)
             )
+            options = f"{db.info.options} -c search_path={schema}".lstrip()
+            test_schema_dsn = make_conninfo(conninfo, options=options)
             connection = cleanup.enter_context(
                 psycopg.connect(test_schema_dsn, autocommit=True)
             )
