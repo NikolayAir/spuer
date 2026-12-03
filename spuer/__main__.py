@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .inputs import InputError, read_inputs
 from .reconciliation import Outcome, reconcile
-from .report import build_report, encode_report
+from .report import build_report, write_report
 
 
 def main() -> int:
@@ -26,6 +26,7 @@ def main() -> int:
 
     groups = reconcile(inputs)
     report = build_report(inputs, groups)
+    run_id = None
     if args.save:
         from .history import HistoryError, save_run
 
@@ -34,9 +35,13 @@ def main() -> int:
         except HistoryError as exc:
             print(f"spuer: {exc}", file=sys.stderr)
             return 3
+
+    output_status = write_report(report, saved_run_id=run_id)
+    if output_status:
+        return output_status
+    if run_id is not None:
         print(f"spuer: saved run {run_id}", file=sys.stderr)
 
-    sys.stdout.buffer.write(encode_report(report))
     return int(any(group.status != Outcome.MATCHED for group in groups))
 
 

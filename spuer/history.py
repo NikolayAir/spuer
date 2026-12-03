@@ -5,7 +5,7 @@ import sys
 from contextlib import contextmanager
 from uuid import UUID, uuid4
 
-from .report import encode_report
+from .report import write_report
 
 
 class HistoryError(RuntimeError):
@@ -132,8 +132,7 @@ def main() -> int:
         print(f"spuer: {exc}", file=sys.stderr)
         return 3
 
-    sys.stdout.buffer.write(encode_report(report))
-    return 0
+    return write_report(report)
 
 
 if __name__ == "__main__":
