@@ -2,6 +2,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from codecs import BOM_UTF8
 from pathlib import Path
 
 import pytest
@@ -72,12 +73,53 @@ def test_cli_status_and_exact_report(tmp_path, reported, exit_code, status, diff
     assert (positions.read_bytes(), totals.read_bytes()) == original
 
 
-def test_cli_rejects_an_invalid_input_without_a_partial_report(tmp_path):
+def test_initial_bom_changes_fingerprints_and_preserves_groups(tmp_path):
+    positions = tmp_path / "positions.csv"
+    totals = tmp_path / "totals.csv"
+    positions_bytes = POSITIONS.replace(",P1,", ",0007,").encode("utf-8")
+    totals_bytes = b"fund_id,as_of,currency,reported_total\n001,2026-11-30,EUR,0.31\n"
+    paths = (positions, totals)
+    original = (positions_bytes, totals_bytes)
+    reports = []
+    for prefix in (b"", BOM_UTF8):
+        for path, content in zip(paths, original, strict=True):
+            path.write_bytes(prefix + content)
+        result = run_spuer(*paths)
+        assert result.returncode == 1, result.stderr
+        assert result.stderr == b""
+        report = json.loads(result.stdout)
+        assert report["inputs"] == {
+            "positions": {
+                "rows": 2,
+                "sha256": hashlib.sha256(prefix + positions_bytes).hexdigest(),
+            },
+            "reported_totals": {
+                "rows": 1,
+                "sha256": hashlib.sha256(prefix + totals_bytes).hexdigest(),
+            },
+        }
+        reports.append(report)
+
+    plain, marked = reports
+    assert marked["groups"] == plain["groups"]
+    assert marked["summary"] == plain["summary"]
+    assert all(
+        marked["inputs"][name]["sha256"] != plain["inputs"][name]["sha256"]
+        for name in plain["inputs"]
+    )
+    group = marked["groups"][0]
+    assert group["fund_id"] == "001"
+    assert group["positions"][0] == {"line": 2, "position_id": "0007"}
+    assert group["difference"] == "-0.01"
+
+
+@pytest.mark.parametrize("amount", ["NaN", "0001.20"])
+def test_cli_rejects_an_invalid_input_without_a_partial_report(tmp_path, amount):
     positions = tmp_path / "positions.csv"
     totals = tmp_path / "totals.csv"
     positions.write_text(POSITIONS, encoding="utf-8")
     totals.write_text(
-        "fund_id,as_of,currency,reported_total\n001,2026-11-30,EUR,NaN\n",
+        f"fund_id,as_of,currency,reported_total\n001,2026-11-30,EUR,{amount}\n",
         encoding="utf-8",
     )
 
@@ -86,6 +128,7 @@ def test_cli_rejects_an_invalid_input_without_a_partial_report(tmp_path):
     assert result.returncode == 2
     assert result.stdout == b""
     assert b"totals.csv:2: reported_total" in result.stderr
+    assert b"without leading zeros" in result.stderr
 
 
 def test_bundled_example_has_all_four_outcomes():
