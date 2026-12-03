@@ -72,10 +72,57 @@ or reproduce the run. A match establishes agreement for the group total.
 Offsetting errors can still leave the same total, so individual positions
 need separate evidence.
 
+## Save and retrieve runs
+
+Use the optional PostgreSQL extra for run history. The supplied Docker
+Compose configuration starts PostgreSQL on the local machine and retains
+its data in a named volume. It uses disposable development credentials and
+binds to loopback. Apply the schema once to a new database.
+
+```sh
+uv sync --locked --extra postgres
+docker compose up --detach --wait db
+docker compose exec -T db psql -U spuer -d spuer -v ON_ERROR_STOP=1 \
+  < sql/001_reconciliation_history.sql
+export SPUER_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer'
+uv run --locked --offline --extra postgres python -m spuer --save \
+  examples/positions.csv examples/reported_totals.csv > report.json
+```
+
+Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. Apply
+the same schema there before saving. To use a different local port, set
+`SPUER_POSTGRES_PORT` before starting Compose and use that port in the URL.
+
+A successful save writes a new run ID to stderr and keeps the original
+JSON and comparison exit status. Repeating the same inputs creates
+another run with its own ID. PostgreSQL commits the metadata and every
+group together. A database error produces a diagnostic on stderr and
+exit status 3, with stdout empty.
+
+Retrieve a report by substituting the saved UUID for `RUN_ID`.
+
+```sh
+uv run --locked --offline --extra postgres python -m spuer.history RUN_ID
+```
+
+Retrieval writes the original JSON and exits with status 0 when it finds
+the run. An unknown run or database error gives exit status 3. Run IDs and
+save times live in PostgreSQL separately from the report. Keep the two
+source files to inspect individual rows.
+
 ## Run the offline checks
 
 ```sh
 uv run --locked --offline ruff check .
 uv run --locked --offline ruff format --check .
-uv run --locked --offline python -m pytest
+uv run --locked --offline python -m pytest -m 'not postgres'
+```
+
+Run the integration tests with the Compose database and PostgreSQL extra.
+The tests apply the schema in a separate PostgreSQL schema per test.
+The database user needs permission to create schemas.
+
+```sh
+SPUER_TEST_DATABASE_URL="$SPUER_DATABASE_URL" \
+  uv run --locked --offline --extra postgres python -m pytest -m postgres
 ```

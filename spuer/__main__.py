@@ -1,11 +1,10 @@
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from .inputs import InputError, read_inputs
 from .reconciliation import Outcome, reconcile
-from .report import build_report
+from .report import build_report, encode_report
 
 
 def main() -> int:
@@ -14,6 +13,9 @@ def main() -> int:
     )
     parser.add_argument("positions", type=Path, help="Positions CSV")
     parser.add_argument("reported_totals", type=Path, help="Reported totals CSV")
+    parser.add_argument(
+        "--save", action="store_true", help="Save the run in PostgreSQL"
+    )
     args = parser.parse_args()
 
     try:
@@ -23,8 +25,18 @@ def main() -> int:
         return 2
 
     groups = reconcile(inputs)
-    report = json.dumps(build_report(inputs, groups), indent=2, sort_keys=True)
-    sys.stdout.buffer.write((report + "\n").encode("utf-8"))
+    report = build_report(inputs, groups)
+    if args.save:
+        from .history import HistoryError, save_run
+
+        try:
+            run_id = save_run(report)
+        except HistoryError as exc:
+            print(f"spuer: {exc}", file=sys.stderr)
+            return 3
+        print(f"spuer: saved run {run_id}", file=sys.stderr)
+
+    sys.stdout.buffer.write(encode_report(report))
     return int(any(group.status != Outcome.MATCHED for group in groups))
 
 

@@ -1,0 +1,165 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+POSITIONS = ROOT / "examples" / "positions.csv"
+TOTALS = ROOT / "examples" / "reported_totals.csv"
+pytestmark = pytest.mark.postgres
+
+
+def cli(module, *args):
+    return subprocess.run(
+        [sys.executable, "-m", module, *map(str, args)],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+
+
+def saved_id(result):
+    assert result.returncode == 1, result.stderr.decode()
+    return UUID(result.stderr.decode().removeprefix("spuer: saved run ").strip())
+
+
+def test_saved_runs_reproduce_the_original_reports(history_db, tmp_path):
+    earlier = cli("spuer", "--save", POSITIONS, TOTALS)
+    repeated = cli("spuer", "--save", POSITIONS, TOTALS)
+    later_totals = tmp_path / "later_totals.csv"
+    later_totals.write_text(
+        "fund_id,as_of,currency,reported_total\n"
+        "DEMO-A,2026-11-30,EUR,1000.00\n"
+        "DEMO-B,2026-11-30,EUR,240.00\n"
+        "DEMO-D,2026-11-30,EUR,0.00\n",
+        encoding="utf-8",
+    )
+    later = cli("spuer", "--save", POSITIONS, later_totals)
+    runs = {saved_id(result): result.stdout for result in (earlier, repeated, later)}
+    assert len(runs) == 3
+    assert history_db.execute(
+        "SELECT COUNT(*) FROM reconciliation_runs"
+    ).fetchone() == (3,)
+    assert history_db.execute(
+        "SELECT COUNT(*) FROM reconciliation_groups"
+    ).fetchone() == (12,)
+
+    plain = cli("spuer", POSITIONS, TOTALS)
+    assert (plain.returncode, plain.stderr, plain.stdout) == (1, b"", earlier.stdout)
+    assert repeated.stdout == earlier.stdout
+    for (run_id, original_bytes), totals, expected in zip(
+        runs.items(),
+        (TOTALS, TOTALS, later_totals),
+        (("difference", "250.00", "-10.00"),) * 2 + (("matched", "240.00", "0.00"),),
+        strict=True,
+    ):
+        retrieved = cli("spuer.history", run_id)
+        assert (retrieved.returncode, retrieved.stderr, retrieved.stdout) == (
+            0,
+            b"",
+            original_bytes,
+        )
+        report = json.loads(retrieved.stdout)
+        assert report["schema_version"] == 1
+        assert report["rules"] == {
+            "id": "fund-position-total",
+            "version": 1,
+            "group_by": ["fund_id", "as_of", "currency"],
+            "currency_scale": 2,
+            "tolerance_minor": 0,
+            "difference": "calculated_minus_reported",
+        }
+        assert report["inputs"] == {
+            "positions": {
+                "rows": 4,
+                "sha256": hashlib.sha256(POSITIONS.read_bytes()).hexdigest(),
+            },
+            "reported_totals": {
+                "rows": 3,
+                "sha256": hashlib.sha256(totals.read_bytes()).hexdigest(),
+            },
+        }
+        group = report["groups"][1]
+        assert group["fund_id"] == "DEMO-B"
+        assert group["calculated_total"] == "240.00"
+        assert group["positions"] == [{"line": 4, "position_id": "P003"}]
+        assert group["reported_line"] == 3
+        assert (
+            group["status"],
+            group["reported_total"],
+            group["difference"],
+        ) == expected
+
+
+def test_group_write_failure_rolls_back_the_run(history_db):
+    existing = cli("spuer", "--save", POSITIONS, TOTALS)
+    existing_id = saved_id(existing)
+    history_db.execute(
+        """
+        CREATE FUNCTION reject_second_group() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.group_number = 2 AND EXISTS (
+                SELECT 1 FROM reconciliation_groups
+                WHERE run_id = NEW.run_id AND group_number = 1
+            ) THEN
+                RAISE check_violation USING MESSAGE = 'deliberate group write failure';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER reject_second_group BEFORE INSERT ON reconciliation_groups
+        FOR EACH ROW EXECUTE FUNCTION reject_second_group();
+        """
+    )
+
+    failure = cli("spuer", "--save", POSITIONS, TOTALS)
+
+    assert failure.returncode == 3
+    assert failure.stdout == b""
+    assert b"could not save the run in PostgreSQL (SQLSTATE 23514)" in failure.stderr
+    assert history_db.execute("SELECT run_id FROM reconciliation_runs").fetchall() == [
+        (existing_id,)
+    ]
+    assert history_db.execute(
+        "SELECT run_id, group_number FROM reconciliation_groups ORDER BY group_number"
+    ).fetchall() == [(existing_id, index) for index in range(1, 5)]
+    assert cli("spuer.history", existing_id).stdout == existing.stdout
+
+
+def test_uninitialised_database_explains_how_to_install_the_schema(postgres_connection):
+    result = cli("spuer", "--save", POSITIONS, TOTALS)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert b"Apply sql/001_reconciliation_history.sql" in result.stderr
+
+
+def test_missing_run_reports_its_id(history_db):
+    missing_id = uuid4()
+    result = cli("spuer.history", missing_id)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert f"run {missing_id} was not found".encode() in result.stderr
+
+
+def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):
+    from psycopg.conninfo import make_conninfo
+
+    missing_database = f"spuer_missing_{uuid4().hex}"
+    url = make_conninfo(os.environ["SPUER_DATABASE_URL"], dbname=missing_database)
+    monkeypatch.setenv("SPUER_DATABASE_URL", url)
+
+    result = cli("spuer", "--save", POSITIONS, TOTALS)
+
+    assert result.returncode == 3
+    assert result.stdout == b""
+    assert b"could not connect to PostgreSQL to save the run" in result.stderr
+    assert b"Check SPUER_DATABASE_URL" in result.stderr
+    assert missing_database.encode() not in result.stderr
