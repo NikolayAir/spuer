@@ -26,7 +26,7 @@ def postgres_connection(monkeypatch):
             "Install the PostgreSQL extra to run PostgreSQL tests", pytrace=False
         )
 
-    from spuer.history import _database_conninfo
+    from spuer.history import HistoryError, _database_conninfo
 
     schema = f"spuer_test_{uuid4().hex}"
     schema_name = sql.Identifier(schema)
@@ -48,6 +48,8 @@ def postgres_connection(monkeypatch):
             connection = cleanup.enter_context(
                 psycopg.connect(test_schema_dsn, autocommit=True)
             )
+        except HistoryError as exc:
+            pytest.fail(str(exc), pytrace=False)
         except (psycopg.Error, UnicodeError):
             pytest.fail(
                 "Could not set up PostgreSQL tests. "

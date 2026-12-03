@@ -93,13 +93,20 @@ Set `SPUER_DATABASE_URL` to use an existing PostgreSQL database. It
 accepts `postgresql://` and `postgres://` URIs and libpq keyword/value
 connection strings. Include a database name (`dbname`), a named service
 (`service`), or at least one host, host address or port. Use `service=name`
-to select a profile from a libpq service file. Partial targets use libpq
-defaults for omitted settings. If the connection string includes a host,
-Spuer ignores any inherited `hostaddr` from a service file or
-`PGHOSTADDR`. Include `hostaddr` in the connection string to set the
-address explicitly.
+to select a profile from a libpq service file. A host in the connection
+string suppresses inherited `hostaddr` from a service file or
+`PGHOSTADDR`. Include `hostaddr` in the string to set an address
+explicitly.
 Empty target settings, credentials and client options alone give a
 configuration error. [libpq connection strings](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING)
+
+For a service selected by `service` or `PGSERVICE`, Spuer rejects non-empty
+`PGHOST`, `PGHOSTADDR` or `PGPORT` settings unless the connection string
+overrides them. Use the profile or the connection string for the endpoint.
+Conflicting configurations exit with status 3 before connecting. When
+using `PGSERVICE`, the connection string still needs an explicit target
+such as `dbname`. Partial targets without a service can use endpoint
+defaults from the environment. Other libpq defaults still apply.
 
 Apply the same schema to the selected database before saving. For a
 different local port, set `SPUER_POSTGRES_PORT` before starting Compose
