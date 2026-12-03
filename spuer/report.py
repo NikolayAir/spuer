@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 
 from .inputs import GROUP_FIELDS, Inputs
@@ -58,3 +59,7 @@ def build_report(inputs: Inputs, groups: list[Group]) -> dict[str, object]:
         },
         "groups": [_group_payload(group) for group in groups],
     }
+
+
+def encode_report(report: dict[str, object]) -> bytes:
+    return (json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8")

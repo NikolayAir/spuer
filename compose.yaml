@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    environment:
+      POSTGRES_DB: spuer
+      POSTGRES_USER: spuer
+      POSTGRES_PASSWORD: spuer
+    ports:
+      - "127.0.0.1:${SPUER_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - history:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "spuer", "-d", "spuer"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  history:
