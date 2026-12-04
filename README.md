@@ -136,6 +136,36 @@ exit status 3. Run IDs and
 save times live in PostgreSQL separately from the report. Keep the two
 source files to inspect individual rows.
 
+## Query saved discrepancies
+
+Apply the report migration once after the history schema.
+
+```sh
+docker compose exec -T db psql -U spuer -d spuer -v ON_ERROR_STOP=1 \
+  < sql/002_reconciliation_group_results.sql
+docker compose exec db psql -U spuer -d spuer --pset=null=NULL
+```
+
+In `psql`, find amount differences for one fund, reporting date and
+currency across saved runs.
+
+```sql
+SELECT run_id, saved_at, fund_id, as_of, currency, status,
+       calculated_total, reported_total, difference
+FROM reconciliation_group_results
+WHERE fund_id = 'DEMO-B'
+  AND as_of = DATE '2026-11-30'
+  AND currency = 'EUR'
+  AND status = 'difference'
+ORDER BY saved_at DESC, run_id;
+```
+
+Use the status filter `IN ('difference', 'missing_total', 'missing_detail')`
+for all discrepant outcomes. Each row represents one group in one run.
+Amounts are exact SQL numerics in the given currency. A missing side has
+a SQL `NULL` amount and difference. An explicit zero remains a value.
+Use the run ID to retrieve its report and inspect the source references.
+
 ## Run the offline checks
 
 ```sh
