@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import re
+from codecs import BOM_UTF8
 from dataclasses import dataclass
 from datetime import date
 from io import StringIO
@@ -56,24 +57,30 @@ def _read_csv(
     if len(data) > MAX_FILE_BYTES:
         raise InputError(f"{path}: file exceeds {MAX_FILE_BYTES} bytes")
     try:
-        content = data.decode("utf-8")
+        content = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise InputError(f"{path}: invalid UTF-8 at byte {exc.start + 1}") from exc
+        prefix_size = len(BOM_UTF8) if data.startswith(BOM_UTF8) else 0
+        byte = exc.start + prefix_size + 1
+        raise InputError(f"{path}: invalid UTF-8 at byte {byte}") from exc
 
     reader = csv.reader(StringIO(content, newline=""), strict=True)
     rows = []
+    start_line = 1
     try:
         if next(reader, None) != list(columns):
-            raise InputError(f"{path}: expected header {','.join(columns)}")
+            raise InputError(f"{path}:1: expected header {','.join(columns)}")
+        start_line = reader.line_num + 1
         for values in reader:
-            line = reader.line_num
             if len(values) != len(columns):
-                raise InputError(f"{path}:{line}: expected {len(columns)} fields")
+                raise InputError(f"{path}:{start_line}: expected {len(columns)} fields")
             if len(rows) == MAX_ROWS:
-                raise InputError(f"{path}:{line}: file exceeds {MAX_ROWS} data rows")
-            rows.append((line, values))
+                raise InputError(
+                    f"{path}:{start_line}: file exceeds {MAX_ROWS} data rows"
+                )
+            rows.append((start_line, values))
+            start_line = reader.line_num + 1
     except csv.Error as exc:
-        raise InputError(f"{path}:{reader.line_num}: invalid CSV ({exc})") from exc
+        raise InputError(f"{path}:{start_line}: invalid CSV ({exc})") from exc
     return hashlib.sha256(data).hexdigest(), rows
 
 
@@ -101,7 +108,8 @@ def _group_key(values: list[str], location: str) -> GroupKey:
 def _minor_units(value: str, field: str, location: str) -> int:
     if not AMOUNT.fullmatch(value):
         raise InputError(
-            f"{location}: {field} must have up to ten whole digits and two decimal places"
+            f"{location}: {field} must have one to ten whole digits without leading "
+            "zeros and exactly two decimal places. A minus sign is optional."
         )
     return int(value.replace(".", ""))
 
