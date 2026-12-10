@@ -22,8 +22,9 @@ class WorkspaceError(RuntimeError):
 
 def _missing_history() -> WorkspaceError:
     return WorkspaceError(
-        "The PostgreSQL history tables are missing. "
-        "Apply sql/001_reconciliation_history.sql to the configured schema."
+        "The PostgreSQL history tables could not be resolved. "
+        "Check the reader's search_path and USAGE on the history schema. "
+        "Apply sql/001_reconciliation_history.sql when initialising the history tables."
     )
 
 
@@ -104,8 +105,9 @@ def read_run_page(run_id: UUID, needs_review: bool, page: int):
             ).fetchall()
         except errors.UndefinedTable as exc:
             raise WorkspaceError(
-                "The PostgreSQL reporting view is missing. "
-                "Apply sql/002_reconciliation_group_results.sql to the configured schema."
+                "The PostgreSQL reporting view could not be resolved. "
+                "Check the reader's search_path and USAGE on the reporting schema. "
+                "Apply sql/002_reconciliation_group_results.sql when creating the view."
             ) from exc
 
         if len(groups) != min(GROUPS_PER_PAGE, selected_count - offset):

@@ -364,6 +364,43 @@ def test_missing_reporting_view_names_second_migration(history_db, get):
     assert missing.status_code == 503
     assert "sql/002_reconciliation_group_results.sql" in missing.text
     assert "sql/001_reconciliation_history.sql" not in missing.text
+    assert "search_path and USAGE on the reporting schema" in missing.text
+
+
+@pytest.mark.parametrize("hidden_by", ["search_path", "schema_usage"])
+def test_hidden_history_guides_reader_to_schema(
+    reporting_db, reader, get, monkeypatch, hidden_by
+):
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    run_id, _ = _save(ROOT, "examples/positions.csv", "examples/reported_totals.csv", 1)
+    schema = reporting_db.execute("SELECT current_schema()").fetchone()[0]
+    with reader() as role, monkeypatch.context() as hidden:
+        if hidden_by == "search_path":
+            dsn = make_conninfo(
+                os.environ["SPUER_DATABASE_URL"], options="-c search_path=pg_catalog"
+            )
+            hidden.setenv("SPUER_DATABASE_URL", dsn)
+        else:
+            reporting_db.execute(
+                sql.SQL("REVOKE USAGE ON SCHEMA {} FROM {}").format(
+                    sql.Identifier(schema), sql.Identifier(role)
+                )
+            )
+        for path in ("/", f"/runs/{run_id}"):
+            unavailable = get(path)
+            assert unavailable.status_code == 503
+            assert "search_path and USAGE on the history schema" in unavailable.text
+            assert "when initialising the history tables" in unavailable.text
+            assert role not in unavailable.text
+        if hidden_by == "schema_usage":
+            reporting_db.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema), sql.Identifier(role)
+                )
+            )
+            assert get(f"/runs/{run_id}").status_code == 200
 
 
 def test_insufficient_reader_access_has_safe_guidance(reporting_db, reader, get):
@@ -398,3 +435,64 @@ def test_connection_error_omits_driver_details(get, monkeypatch, caplog):
     )
     assert "driver-private-details" not in unavailable.text + caplog.text
     assert "fixture-password" not in unavailable.text + caplog.text
+
+
+@pytest.mark.browser
+def test_results_in_browsers(reporting_db, reader, tmp_path):
+    import socket
+    from threading import Thread
+    from time import sleep
+
+    import uvicorn
+
+    extreme_inputs = _write_inputs(
+        tmp_path / "extreme",
+        "".join(
+            f"FUND-MAX,2025-12-31,USD,P{i:06},-9999999999.99\n" for i in range(100_000)
+        ),
+        "FUND-MAX,2025-12-31,USD,1.00\n",
+    )
+    extreme, _ = _save(ROOT, *extreme_inputs, 1)
+    long_inputs = _write_inputs(
+        tmp_path / "long",
+        "".join(f"F{i:03},2025-12-31,USD,P,1.00\n" for i in range(1, 111)),
+        "".join(
+            f"F{i:03},2025-12-31,USD,{'1.00' if i <= 5 else '2.00'}\n"
+            for i in range(1, 111)
+        ),
+    )
+    long_run, _ = _save(ROOT, *long_inputs, 1)
+
+    with reader(), socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(
+                "spuer.web.app:app", log_level="warning", timeout_graceful_shutdown=5
+            )
+        )
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                sleep(0.05)
+            else:
+                pytest.fail("The browser regression server did not start")
+            subprocess.run(
+                [
+                    "node",
+                    str(ROOT / "tests/browser/saved-runs.cjs"),
+                    str(port),
+                    str(extreme),
+                    str(long_run),
+                ],
+                cwd=ROOT,
+                check=True,
+                timeout=90,
+            )
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()

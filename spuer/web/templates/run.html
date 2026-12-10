@@ -25,18 +25,18 @@
     </dl>
   </section>
 
-  <section class="panel results" aria-labelledby="results-heading">
+  <section class="panel results" id="group-results" aria-labelledby="results-heading">
     {% set result_url = url_for('inspect_run', run_id=run.run_id).include_query_params(history_page=history_page) %}
     <div class="results-toolbar" data-reading-anchor>
       <h2 id="results-heading">Group results</h2>
       <nav class="views" aria-label="Group selection">
-        <a href="{{ result_url }}"{% if view == 'all' %} aria-current="true"{% endif %}>All groups</a>
-        <a href="{{ result_url.include_query_params(view='needs-review') }}"{% if view == 'needs-review' %} aria-current="true"{% endif %}>Needs review</a>
+        <a id="all-groups" href="{{ result_url }}#all-groups"{% if view == 'all' %} aria-current="true"{% endif %}>All groups</a>
+        <a id="needs-review" href="{{ result_url.include_query_params(view='needs-review') }}#needs-review"{% if view == 'needs-review' %} aria-current="true"{% endif %}>Needs review</a>
       </nav>
     </div>
     <div class="results-content">
       <div class="results-info" data-reading-anchor>
-        <p class="selection-count">
+        <p class="selection-count" id="selection-count" tabindex="-1">
         {% if groups %}
           Showing {{ first_group }}–{{ last_group }} of {{ selected_count }} {{ 'group' if selected_count == 1 else 'groups' }}
         {% else %}
@@ -46,8 +46,8 @@
         {% if groups %}<p class="table-hint">Scroll across to compare amounts</p>{% endif %}
       </div>
       {% if page > 1 or has_next %}
-        {% set previous_url = result_url.include_query_params(view=view, page=page - 1) if page > 1 else none %}
-        {% set next_url = result_url.include_query_params(view=view, page=page + 1) if has_next else none %}
+        {% set previous_url = result_url.include_query_params(view=view, page=page - 1) ~ '#selection-count' if page > 1 else none %}
+        {% set next_url = result_url.include_query_params(view=view, page=page + 1) ~ '#selection-count' if has_next else none %}
         {% set pagination_label = 'Group result pages' %}
         {% include 'pagination.html' %}
       {% endif %}
@@ -81,9 +81,14 @@
             </tbody>
           </table>
         </div>
+        {% if page > 1 or has_next %}
+          {% set pagination_label = 'Group result pages after table' %}
+          {% include 'pagination.html' %}
+        {% endif %}
       {% else %}
         <p class="empty-selection" data-reading-anchor>No groups need review.</p>
       {% endif %}
     </div>
   </section>
+  <script defer src="{{ url_for('static', path='results.js') }}"></script>
 {% endblock %}

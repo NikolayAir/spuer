@@ -74,4 +74,4 @@ jobs:
       - name: Start PostgreSQL
         run: docker compose up --detach --wait --wait-timeout 60 db
       - name: Verify saved run inspection in PostgreSQL
-        run: uv run --locked --offline --extra postgres --extra web --group web-tests python -m pytest -m web
+        run: uv run --locked --offline --extra postgres --extra web --group web-tests python -m pytest -m 'web and not browser'

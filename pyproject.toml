@@ -18,6 +18,7 @@ testpaths = ["tests"]
 markers = [
     "postgres: requires a PostgreSQL test database",
     "web: requires the web extra and web-tests dependency group",
+    "browser: requires Node.js and Playwright's Chromium and WebKit browsers",
 ]
 
 [tool.ruff.lint]

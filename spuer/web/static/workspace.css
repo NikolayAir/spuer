@@ -292,6 +292,7 @@ button:hover { text-decoration: underline; }
 
 .history-panel > .pagination { border-bottom: 1px solid var(--line); }
 .table-region { overflow-x: auto; border-radius: 0 0 .65rem .65rem; }
+.table-region:not(:last-child) { border-radius: 0; }
 .table-region:focus-visible { outline-offset: -3px; }
 table {
   width: 100%;
@@ -356,7 +357,7 @@ tbody tr:hover { background: var(--surface-muted); }
     margin-block-start: .2rem;
   }
   .table-region th, .table-region td { padding-inline: .45rem; }
-  .table-region th:first-child {
+  .table-region[data-sticky-fund] th:first-child {
     position: sticky;
     inset-inline-start: 0;
     z-index: 1;
@@ -364,11 +365,11 @@ tbody tr:hover { background: var(--surface-muted); }
     background: var(--surface-muted);
   }
   .table-region .fund {
-    background: var(--surface);
     min-width: 5.25rem;
     max-width: 7rem;
   }
-  .table-region tr:hover .fund { background: var(--surface-muted); }
+  .table-region[data-sticky-fund] .fund { background: var(--surface); }
+  .table-region[data-sticky-fund] tr:hover .fund { background: var(--surface-muted); }
 }
 
 @media (max-width: 27rem) {

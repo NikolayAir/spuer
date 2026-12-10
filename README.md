@@ -168,8 +168,8 @@ For a different database or schema, adjust the grants and set the reader's searc
 
 ```sh
 uv sync --locked --extra postgres --extra web
-export SPUER_DATABASE_URL='postgresql://spuer_reader@127.0.0.1:5433/spuer'
-uv run --locked --offline --extra postgres --extra web \
+SPUER_DATABASE_URL='postgresql://spuer_reader@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres --extra web \
   uvicorn spuer.web.app:app --host 127.0.0.1 --port 8000
 ```
 
@@ -199,5 +199,13 @@ Run the web integration tests against a disposable PostgreSQL instance using a t
 uv sync --locked --extra postgres --extra web --group web-tests
 SPUER_TEST_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer' \
   uv run --locked --offline --extra postgres --extra web --group web-tests \
-  python -m pytest -m web
+  python -m pytest -m 'web and not browser'
+```
+
+For the browser regression, make Node.js and the Playwright package available locally and install its Chromium and WebKit browsers. Set `NODE_PATH` to the directory containing the Playwright package if it is installed outside this repository. Use the same disposable PostgreSQL instance. The test prepares the runs and starts a loopback workspace with a temporary reader. Set `SPUER_BROWSER_SCREENSHOTS` to a directory to record screenshots.
+
+```sh
+SPUER_TEST_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres --extra web --group web-tests \
+  python -m pytest -m browser
 ```
