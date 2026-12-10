@@ -2,24 +2,18 @@
 
 *Op der richteger Spuer.* — *On the right track.*
 
-Spuer reconciles source positions with independently reported totals. It
-identifies inconsistent amounts and groups missing from either feed. Its
-JSON report records the inputs, comparison rules and source rows for each
-result. The bundled investment fund example uses synthetic data.
+Spuer sums source positions by fund, reporting date and currency and compares each sum with the independently reported total for the same key. The JSON report shows amount differences and groups missing from either input. It records input fingerprints, comparison rules and references to the original rows. The bundled investment fund example uses synthetic data.
 
 ## Run the example
 
-Use Python 3.12 and uv. From the repository root, install the locked
-dependencies and run the two example CSVs. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+With Python 3.12 and [uv installed](https://docs.astral.sh/uv/getting-started/installation/), run these commands from the repository root to reconcile the bundled CSVs.
 
 ```sh
 uv sync --locked
 uv run --locked --offline python -m spuer examples/positions.csv examples/reported_totals.csv > report.json
 ```
 
-The command writes the report and exits with status 1 because three of
-the four groups need review. The group key includes the fund, date and
-currency. All example rows use 30 November 2026 and EUR.
+The command writes the report and exits with status 1 because three of the four groups need review. The example uses 30 November 2026 and EUR.
 
 | Fund | Calculated | Reported | Result |
 | --- | ---: | ---: | --- |
@@ -30,16 +24,13 @@ currency. All example rows use 30 November 2026 and EUR.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | All groups matched. |
-| 1 | At least one group needs review. The report is available. |
-| 2 | The command could not read or validate the inputs. See stderr for the error. |
-| 3 | A requested save or retrieval failed. See stderr for the error. |
-| 4 | The report could not be written to stdout. |
+| 0 | The command wrote the report after all groups matched or after retrieving a saved run. `--help` also returns 0. |
+| 1 | The command wrote the reconciliation report. At least one group has an amount difference, a missing total or missing positions. |
+| 2 | The command rejected its arguments or could not read or validate the input CSVs. |
+| 3 | The requested save or retrieval failed. |
+| 4 | The command could not write or flush its JSON report to stdout. |
 
-Reconciliation and saved-report retrieval use status 4 for failures
-during writing or flushing. Stdout can contain partial JSON. A run
-committed before output failed remains retrievable, and the diagnostic
-includes its run ID.
+Exit statuses 2–4 include a diagnostic on stderr. Statuses 2 and 3 leave stdout empty. Status 4 can leave partial JSON on stdout. If the reconciliation command commits a run with `--save` before report output fails, the diagnostic includes the run ID so the caller can retrieve the report.
 
 ## Input contract
 
@@ -57,11 +48,8 @@ fund_id,as_of,currency,reported_total
 - Identifiers preserve case and leading zeros. Use up to 64 ASCII
   letters, digits, dots, underscores or hyphens, beginning with a letter
   or digit. A position ID must be unique within its fund and date.
-- Dates use `YYYY-MM-DD`. The two-decimal currencies in this example
-  are EUR, GBP and USD. Spuer compares each currency separately.
-- Amounts have exactly two decimal places and an optional minus sign.
-  The whole part is either `0` or one to ten digits beginning with a
-  non-zero digit. Spuer adds integer minor units and uses zero tolerance.
+- Dates use `YYYY-MM-DD`. Spuer accepts EUR, GBP and USD and compares each currency separately.
+- Amounts have exactly two decimal places and an optional minus sign. The whole part is either `0` or one to ten digits beginning with a non-zero digit. Spuer adds integer minor units and uses zero tolerance.
 - Reported totals must be unique by fund, date and currency. Each file
   may contain up to 100,000 data rows and 16 MiB. Either file can contain
   only its header if the other file contains at least one data row.
@@ -71,12 +59,9 @@ Invalid UTF-8 diagnostics identify the byte in the original file.
 
 ## Read the report
 
-Schema version 1 records the SHA-256 fingerprint and row count of each
-input, the comparison rules and all groups in key order. The fingerprint
-includes the byte order mark when present. Money values are decimal
-strings, and missing values are JSON `null`. The difference is the
-calculated total minus the reported total. Line numbers refer to the
-original input files, with the header on line 1.
+Schema version 1 records the SHA-256 fingerprint and row count of each input, the comparison rules and all groups in key order. The fingerprint includes the byte order mark when present. Money values are decimal strings, and missing values are JSON `null`. The difference is the calculated total minus the reported total.
+
+Each group records the line numbers and position IDs of contributing positions and the reported total's line number when present. Line numbers refer to the original CSVs, with the header on line 1.
 
 With the same file bytes and locked dependencies, rerunning the command
 produces the same report. Retain the original files to inspect the rows
@@ -86,10 +71,7 @@ need separate evidence.
 
 ## Save and retrieve runs
 
-Use the optional PostgreSQL extra for run history. The supplied Docker
-Compose configuration starts PostgreSQL on the local machine and retains
-its data in a named volume. It uses disposable development credentials and
-binds to loopback. Apply the schema once to a new database.
+Use the optional PostgreSQL extra for run history. The supplied Docker Compose configuration runs PostgreSQL 18 on the local machine and retains its data in a named volume. It uses disposable development credentials and binds to loopback. Apply the schema once to a new database.
 
 ```sh
 uv sync --locked --extra postgres
@@ -128,11 +110,7 @@ Direct SQL inserts, updates and deletions of history rows are outside
 the storage contract. Retrieval and SQL queries expect the report schema
 and field values written by Spuer.
 
-A successful save writes a new run ID to stderr and keeps the original
-JSON and comparison exit status. Repeating the same inputs creates
-another run with its own ID. PostgreSQL commits the metadata and every
-group together. A database error produces a diagnostic on stderr and
-exit status 3, with stdout empty.
+PostgreSQL commits the report metadata and every group together before the command writes JSON. Repeating the same inputs creates another run with its own ID. When report output succeeds, the command prints the run ID on stderr and returns the comparison status.
 
 Retrieve a report by substituting the saved UUID for `RUN_ID`.
 
@@ -140,13 +118,7 @@ Retrieve a report by substituting the saved UUID for `RUN_ID`.
 uv run --locked --offline --extra postgres python -m spuer.history RUN_ID
 ```
 
-Retrieval requires a saved run and a non-empty set of groups whose count
-matches the report summary. It returns the original JSON in stored group
-order with exit status 0 and trusts the saved field values and provenance.
-An unknown run, an inconsistent group count or a database error gives
-exit status 3. Run IDs and
-save times live in PostgreSQL separately from the report. Keep the two
-source files to inspect individual rows.
+Retrieval requires a saved run and a non-empty set of groups whose count matches the report summary. It writes the original JSON in stored group order and trusts the saved field values and provenance. An unknown run, an inconsistent group count or a database error gives exit status 3. Run IDs and save times live in PostgreSQL separately from the JSON report.
 
 ## Query saved discrepancies
 
