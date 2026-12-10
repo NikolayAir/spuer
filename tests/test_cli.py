@@ -153,3 +153,13 @@ def test_bundled_example_has_all_four_outcomes():
     ]
     assert report["groups"][3]["calculated_total"] is None
     assert report["groups"][3]["reported_total"] == "0.00"
+
+
+def test_cli_reports_output_failure(cli_with_closed_stdout):
+    example = ROOT / "examples"
+    result = cli_with_closed_stdout(
+        "spuer", example / "positions.csv", example / "reported_totals.csv"
+    )
+
+    assert result.returncode == 4
+    assert result.stderr == b"spuer: could not write the JSON report to stdout\n"

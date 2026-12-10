@@ -125,6 +125,40 @@ def test_saved_runs_reproduce_the_original_reports(history_db, tmp_path):
         ) == expected
 
 
+def test_committed_run_remains_available_after_output_failure(
+    history_db, cli_with_closed_stdout
+):
+    result = cli_with_closed_stdout("spuer", "--save", POSITIONS, TOTALS)
+
+    assert result.returncode == 4
+    [(run_id,)] = history_db.execute(
+        "SELECT run_id FROM reconciliation_runs"
+    ).fetchall()
+    diagnostic = (
+        f"spuer: could not write the JSON report to stdout. Run {run_id} was saved."
+    )
+    assert result.stderr.decode().splitlines() == [diagnostic]
+    original = cli("spuer", POSITIONS, TOTALS)
+    retrieved = cli("spuer.history", run_id)
+    assert (retrieved.returncode, retrieved.stderr, retrieved.stdout) == (
+        0,
+        b"",
+        original.stdout,
+    )
+
+
+def test_saved_report_retrieval_reports_output_failure(
+    history_db, cli_with_closed_stdout
+):
+    saved = cli("spuer", "--save", POSITIONS, TOTALS)
+    run_id = saved_id(saved)
+    result = cli_with_closed_stdout("spuer.history", run_id)
+
+    assert result.returncode == 4
+    assert result.stderr == b"spuer: could not write the JSON report to stdout\n"
+    assert cli("spuer.history", run_id).stdout == saved.stdout
+
+
 def test_group_write_failure_rolls_back_the_run(history_db):
     existing = cli("spuer", "--save", POSITIONS, TOTALS)
     existing_id = saved_id(existing)

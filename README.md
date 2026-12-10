@@ -33,6 +33,13 @@ currency. All example rows use 30 November 2026 and EUR.
 | 0 | All groups matched. |
 | 1 | At least one group needs review. The report is available. |
 | 2 | The command could not read or validate the inputs. See stderr for the error. |
+| 3 | A requested save or retrieval failed. See stderr for the error. |
+| 4 | The report could not be written to stdout. |
+
+Reconciliation and saved-report retrieval use status 4 for failures
+during writing or flushing. Stdout can contain partial JSON. A run
+committed before output failed remains retrievable, and the diagnostic
+includes its run ID.
 
 ## Input contract
 

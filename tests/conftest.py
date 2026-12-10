@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
@@ -6,6 +8,26 @@ from uuid import uuid4
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(params=[(), ("-u",)], ids=["buffered", "unbuffered"])
+def cli_with_closed_stdout(request, monkeypatch):
+    monkeypatch.delenv("PYTHONUNBUFFERED", raising=False)
+
+    def run(module, *args):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as target:
+            return subprocess.run(
+                [sys.executable, *request.param, "-m", module, *map(str, args)],
+                cwd=ROOT,
+                stdout=target,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=15,
+            )
+
+    return run
 
 
 @pytest.fixture
