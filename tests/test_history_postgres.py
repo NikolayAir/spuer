@@ -23,6 +23,25 @@ def set_libpq_defaults(monkeypatch):
         monkeypatch.setenv(name, value)
 
 
+def configure_history_service(history_db, monkeypatch, tmp_path, **overrides):
+    settings = {
+        "host": history_db.info.host,
+        "port": history_db.info.port,
+        "dbname": history_db.info.dbname,
+        "options": history_db.info.options,
+        **overrides,
+    }
+    service_file = tmp_path / "pg_service.conf"
+    service_file.write_text(
+        "[spuer-history]\n"
+        + "".join(f"{key}={value}\n" for key, value in settings.items()),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+    for variable in ("PGSERVICE", "PGHOST", "PGHOSTADDR", "PGPORT"):
+        monkeypatch.delenv(variable, raising=False)
+
+
 def cli(module, *args):
     return subprocess.run(
         [sys.executable, "-m", module, *map(str, args)],
@@ -277,6 +296,7 @@ def test_invalid_database_url_prevents_a_save(history_db, monkeypatch, dsn, diag
         "postgresql",
         "postgres",
         "service",
+        "inherited-service",
         "service-host",
     ],
 )
@@ -286,15 +306,20 @@ def test_explicit_database_target_can_use_libpq_defaults(
     from psycopg.conninfo import make_conninfo
 
     set_libpq_defaults(monkeypatch)
-    if target in {"service", "service-host"}:
-        service_file = tmp_path / "pg_service.conf"
-        profile = f"[spuer-history]\noptions={os.environ['PGOPTIONS']}\n"
+    if target in {"service", "inherited-service", "service-host"}:
+        overrides = {"hostaddr": "invalid-address"} if target == "service-host" else {}
+        configure_history_service(history_db, monkeypatch, tmp_path, **overrides)
         dsn = "service=spuer-history"
         if target == "service-host":
-            profile += "hostaddr=invalid-address\n"
-            dsn = make_conninfo(dsn, host=history_db.info.host)
-        service_file.write_text(profile, encoding="utf-8")
-        monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+            dsn = make_conninfo(
+                dsn, host=history_db.info.host, port=history_db.info.port
+            )
+            monkeypatch.setenv("PGHOST", str(tmp_path / "unused-socket"))
+            monkeypatch.setenv("PGHOSTADDR", "invalid-address")
+            monkeypatch.setenv("PGPORT", "0")
+        elif target == "inherited-service":
+            monkeypatch.setenv("PGSERVICE", "spuer-history")
+            dsn = make_conninfo(dbname=history_db.info.dbname)
         monkeypatch.setenv("PGOPTIONS", "-c search_path=pg_catalog")
     elif target in {"host", "hosts"}:
         host = history_db.info.host
@@ -320,6 +345,54 @@ def test_explicit_database_target_can_use_libpq_defaults(
         b"",
         saved.stdout,
     )
+
+
+@pytest.mark.parametrize("service_source", ["explicit", "inherited"])
+@pytest.mark.parametrize(
+    ("variable", "profile_available"),
+    [
+        pytest.param("PGHOST", False, id="reachable-inherited-host"),
+        pytest.param("PGHOST", True, id="reachable-profile-host"),
+        pytest.param("PGHOSTADDR", True, id="inherited-address"),
+        pytest.param("PGPORT", True, id="inherited-port"),
+    ],
+)
+def test_service_rejects_inherited_endpoints(
+    history_db, monkeypatch, tmp_path, service_source, variable, profile_available
+):
+    from psycopg.conninfo import make_conninfo
+
+    unavailable_host = str(tmp_path / "unused-socket")
+    profile_host = history_db.info.host if profile_available else unavailable_host
+    configure_history_service(history_db, monkeypatch, tmp_path, host=profile_host)
+    inherited_endpoints = {
+        "PGHOST": unavailable_host if profile_available else history_db.info.host,
+        "PGHOSTADDR": "invalid-address",
+        "PGPORT": "0",
+    }
+    monkeypatch.setenv(variable, inherited_endpoints[variable])
+    dsn = make_conninfo(password="service-test-secret")
+    if service_source == "explicit":
+        dsn = make_conninfo(dsn, service="spuer-history")
+    else:
+        monkeypatch.setenv("PGSERVICE", "spuer-history")
+        dsn = make_conninfo(dsn, dbname=history_db.info.dbname)
+    monkeypatch.setenv("SPUER_DATABASE_URL", dsn)
+
+    rejected = (
+        cli("spuer", "--save", POSITIONS, TOTALS),
+        cli("spuer.history", uuid4()),
+    )
+    for result in rejected:
+        assert result.returncode == 3
+        assert result.stdout == b""
+        assert result.stderr == (
+            b"spuer: a PostgreSQL service cannot use inherited endpoint settings. "
+            b"Unset PGHOST, PGHOSTADDR and PGPORT or set the corresponding "
+            b"parameters in the connection string.\n"
+        )
+    for table in ("reconciliation_runs", "reconciliation_groups"):
+        assert history_db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
 
 
 def test_connection_failure_points_to_configuration(postgres_connection, monkeypatch):

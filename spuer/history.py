@@ -16,17 +16,29 @@ def _database_conninfo(dsn: str) -> str | None:
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
     parameters = conninfo_to_dict(dsn)
+    endpoint_keys = ("host", "hostaddr", "port")
     # libpq treats empty entries in an endpoint list as defaults.
-    has_host = any(parameters.get("host", "").split(","))
-    has_endpoint = has_host or any(
-        any(parameters.get(key, "").split(",")) for key in ("hostaddr", "port")
-    )
+    has_endpoint = any(any(parameters.get(key, "").split(",")) for key in endpoint_keys)
     if not (has_endpoint or parameters.get("dbname") or parameters.get("service")):
         return None
 
+    has_host = any(parameters.get("host", "").split(","))
     if has_host and "hostaddr" not in parameters:
         # An empty hostaddr overrides both service-file and environment defaults.
-        return make_conninfo(dsn, hostaddr="")
+        parameters["hostaddr"] = ""
+        dsn = make_conninfo(**parameters)
+
+    service = parameters.get("service", os.environ.get("PGSERVICE"))
+    # Psycopg examines endpoint defaults before libpq applies the service.
+    if service and any(
+        key not in parameters and os.environ.get(f"PG{key.upper()}")
+        for key in endpoint_keys
+    ):
+        raise HistoryError(
+            "a PostgreSQL service cannot use inherited endpoint settings. "
+            "Unset PGHOST, PGHOSTADDR and PGPORT or set the corresponding "
+            "parameters in the connection string."
+        )
     return dsn
 
 
