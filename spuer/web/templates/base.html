@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-GB" data-theme="system" data-text-size="medium">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · Spuer</title>
+  <script src="{{ url_for('static', path='preferences.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', path='workspace.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#workspace">Skip to content</a>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="{{ url_for('history') }}">
+        <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="M8 11h7l3 5h6M8 21h7l3-5" fill="none" stroke="var(--surface)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Spuer
+      </a>
+      <div class="preferences" aria-label="Presentation preferences" role="group" hidden>
+        <label for="theme">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13z" fill="currentColor" stroke="none"/></svg>
+          Colour theme
+        </label>
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="day">Day</option>
+          <option value="night">Night</option>
+        </select>
+        <label for="text-size">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m2.5 15 3-7 3 7M3.5 13h4m2 2 4-10 4 10m-7-3h6"/></svg>
+          Text size
+        </label>
+        <select id="text-size">
+          <option value="small">Small</option>
+          <option value="medium">Medium</option>
+          <option value="large">Large</option>
+        </select>
+      </div>
+    </div>
+  </header>
+  <main class="shell workspace" id="workspace" tabindex="-1">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+  <section class="panel message" aria-labelledby="problem-heading" data-reading-anchor>
+    <h1 id="problem-heading">{{ title }}</h1>
+    <p>{{ message }}</p>
+    {% if run_url %}
+      <a class="back-link" href="{{ run_url }}">Return to group results</a>
+    {% else %}
+      <a class="back-link" href="{{ url_for('history') }}">Return to run history</a>
+    {% endif %}
+  </section>
+{% endblock %}
