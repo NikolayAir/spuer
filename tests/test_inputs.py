@@ -1,4 +1,5 @@
 import hashlib
+from codecs import BOM_UTF8
 
 import pytest
 
@@ -39,6 +40,7 @@ def test_inputs_preserve_identifiers_and_hash_the_original_bytes(paths):
         ("A,2026-11-31,EUR,P1,1.00", "YYYY-MM-DD"),
         ("A,2026-11-30,JPY,P1,1.00", "currency"),
         ("A,2026-11-30,EUR,,1.00", "invalid position_id"),
+        ("A,2026-11-30,EUR,\ufeffP1,1.00", "invalid position_id"),
         ("A,2026-11-30,EUR,P1", "expected 5 fields"),
         ("A,2026-11-30,EUR,P1,1.00,extra", "expected 5 fields"),
         ('A,2026-11-30,EUR,P1,"1.00', "invalid CSV"),
@@ -49,6 +51,35 @@ def test_rejects_malformed_positions_with_the_source_line(paths, row, reason):
     positions.write_text(POSITION_HEADER + row + "\n", encoding="utf-8")
 
     with pytest.raises(InputError, match=rf"positions\.csv:2: .*{reason}"):
+        read_inputs(positions, totals)
+
+
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        ('A,2026-11-30,EUR,P1,"1.\n00"', "market_value"),
+        ('A,2026-11-30,EUR,P1,"1.\n00"x', "invalid CSV"),
+    ],
+)
+def test_multiline_diagnostics_use_the_first_physical_line(paths, record, reason):
+    positions, totals = paths
+    positions.write_text(
+        POSITION_HEADER + VALID_POSITION + record + "\n", encoding="utf-8"
+    )
+
+    with pytest.raises(InputError, match=rf"positions\.csv:3: .*{reason}"):
+        read_inputs(positions, totals)
+
+
+def test_invalid_utf8_after_a_bom_reports_the_original_byte_offset(paths):
+    positions, totals = paths
+    valid_bytes = BOM_UTF8 + POSITION_HEADER.encode("utf-8")
+    positions.write_bytes(valid_bytes + b"\xff")
+
+    with pytest.raises(
+        InputError,
+        match=rf"positions\.csv: invalid UTF-8 at byte {len(valid_bytes) + 1}$",
+    ):
         read_inputs(positions, totals)
 
 
@@ -97,5 +128,5 @@ def test_rejects_a_different_header(paths):
     positions, totals = paths
     totals.write_text("currency,fund_id,as_of,reported_total\n", encoding="utf-8")
 
-    with pytest.raises(InputError, match="expected header"):
+    with pytest.raises(InputError, match=r"reported_totals\.csv:1: expected header"):
         read_inputs(positions, totals)
