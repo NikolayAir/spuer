@@ -1,5 +1,29 @@
 {% extends 'base.html' %}
 {% block title %}Saved run{% endblock %}
+{% block head %}
+  <script>
+    (() => {
+      const fragment = location.hash;
+      if (!new URLSearchParams(fragment.slice(1)).has("results")) return;
+
+      // The page can accept input before the deferred results script loads.
+      const listeners = new AbortController();
+      const cancelReveal = event => {
+        if (!event.isTrusted) return;
+        listeners.abort();
+        if (location.hash === fragment) {
+          const url = new URL(location.href);
+          url.hash = "";
+          history.replaceState(history.state, "", url);
+        }
+      };
+      for (const event of ["keydown", "pointerdown", "wheel", "focusin"]) {
+        document.addEventListener(event, cancelReveal, { capture: true, passive: true, signal: listeners.signal });
+      }
+      document.addEventListener("DOMContentLoaded", () => listeners.abort(), { once: true });
+    })();
+  </script>
+{% endblock %}
 {% block content %}
   <a class="back-link" href="{{ url_for('history').include_query_params(page=history_page) }}">
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H5m5 5-5-5 5-5"/></svg>

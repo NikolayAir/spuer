@@ -65,16 +65,26 @@ async function readAmount(page, engine) {
     range.selectNodeContents(cell);
     const value = range.getBoundingClientRect();
     const clip = container.getBoundingClientRect();
+    const clipped = value.left < clip.left || value.right > clip.right ||
+      value.top < clip.top || value.bottom > clip.bottom;
+    const y = value.top + value.height / 2;
+    const samples = Math.ceil(value.width);
+    let obstructed = 0;
+    for (let i = 0; i < samples; i++) {
+      const x = value.left + (i + 0.5) * value.width / samples;
+      if (!cell.contains(document.elementFromPoint(x, y))) obstructed++;
+    }
     return {
       text: cell.textContent.trim(),
       width: value.width,
       available: container.clientWidth,
-      visible: value.left >= clip.left && value.right <= clip.right,
+      clipped,
+      obstructed,
       scroll: container.scrollLeft,
     };
   });
   assert.equal(box.text, expectedDifference);
-  assert(box.scroll > 0 && box.visible, JSON.stringify(box));
+  assert(box.scroll > 0 && !box.clipped && box.obstructed === 0, `amount visibility: ${JSON.stringify(box)}`);
   await screenshot(page, `corrected-320-large-${engine.name()}`);
   await page.keyboard.press("ArrowLeft");
   assert((await region.evaluate(element => element.scrollLeft)) < box.scroll);
@@ -85,6 +95,49 @@ async function readAmount(page, engine) {
   await page.setViewportSize({ width: 460, height: 700 });
   await page.waitForFunction(() => document.querySelector(".table-region").hasAttribute("data-sticky-fund"));
   return box;
+}
+
+async function verifyDelayedNavigation(page, engine, longRun) {
+  await page.goto(`${workspace}/${longRun}?view=needs-review`);
+  const next = page.getByRole("navigation", { name: "Group result pages after table" })
+    .getByRole("link", { name: "Next" });
+  await next.evaluate(link => {
+    link.scrollIntoView({ block: "center" });
+    link.focus({ preventScroll: true });
+  });
+
+  const script = "**/static/results.js";
+  let releaseScript;
+  const held = new Promise(resolve => { releaseScript = resolve; });
+  await page.route(script, async route => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+
+  const skipLink = page.getByRole("link", { name: "Skip to content" });
+  const position = () => page.evaluate(() => [scrollY, document.querySelector(".table-region").scrollLeft]);
+  let before;
+  try {
+    await Promise.all([
+      page.waitForURL(url => url.searchParams.get("page") === "2", { waitUntil: "commit" }),
+      page.waitForRequest(script),
+      page.keyboard.press("Enter"),
+    ]);
+    await skipLink.waitFor({ state: "attached" });
+    assert.equal(await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get("results")), "selection-count");
+    await page.keyboard.press(engine === webkit ? "Alt+Tab" : "Tab");
+    assert(await skipLink.evaluate(link => link === document.activeElement), "Skip to content must have focus before results.js loads");
+    before = await position();
+  } finally {
+    releaseScript();
+  }
+
+  await page.waitForLoadState("domcontentloaded");
+  const after = await position();
+  const focus = await page.evaluate(() => document.activeElement.textContent.trim());
+  assert.deepEqual({ focus, position: after }, { focus: "Skip to content", position: before });
+  assert.equal(new URL(page.url()).hash, "");
+  await screenshot(page, `delayed-next-skip-focus-${engine.name()}`);
 }
 
 async function verify(engine) {
@@ -132,6 +185,8 @@ async function verify(engine) {
     await assertResultVisible(page, "#selection-count");
     await assertResultVisible(page, "tbody tr:first-child");
 
+    await verifyDelayedNavigation(page, engine, longRun);
+
     for (const width of [768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await assertPageFits(page);
@@ -153,16 +208,19 @@ async function verify(engine) {
       await screenshot(page, "corrected-desktop-day");
     }
     assert.deepEqual(errors, []);
-    console.log(`${engine.name()} ${browser.version()}: ${amount.width.toFixed(1)}px amount fully visible in ${amount.available}px, filter drift ${filterDrift.toFixed(1)}px, pagination and native history passed`);
+    console.log(`${engine.name()} ${browser.version()}: ${amount.width.toFixed(1)}px amount fully visible in ${amount.available}px, filter drift ${filterDrift.toFixed(1)}px, pagination, native history and delayed navigation passed`);
   } finally {
     await browser.close();
   }
 }
 
 (async () => {
-  await verify(chromium);
-  await verify(webkit);
-})().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+  for (const engine of [chromium, webkit]) {
+    try {
+      await verify(engine);
+    } catch (error) {
+      console.error(`${engine.name()}:`, error);
+      process.exitCode = 1;
+    }
+  }
+})();
