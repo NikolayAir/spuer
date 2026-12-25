@@ -42,8 +42,7 @@ def _database_conninfo(dsn: str) -> str | None:
     return dsn
 
 
-@contextmanager
-def _connect(action: str):
+def _open_connection(action: str):
     dsn = os.environ.get("SPUER_DATABASE_URL", "")
     missing_configuration = (
         "set SPUER_DATABASE_URL with a PostgreSQL database name, service or endpoint"
@@ -62,12 +61,18 @@ def _connect(action: str):
         conninfo = _database_conninfo(dsn)
         if conninfo is None:
             raise HistoryError(missing_configuration)
-        connection = psycopg.connect(conninfo, connect_timeout=5)
+        return psycopg.connect(conninfo, connect_timeout=5)
     except (psycopg.Error, UnicodeError) as exc:
         raise HistoryError(
             f"could not connect to PostgreSQL to {action}. "
             "Check SPUER_DATABASE_URL, server availability and access."
         ) from exc
+
+
+@contextmanager
+def _connect(action: str):
+    connection = _open_connection(action)
+    import psycopg
 
     try:
         with connection:

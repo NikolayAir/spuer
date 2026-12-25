@@ -150,6 +150,31 @@ Amounts are exact SQL numerics in the given currency. A missing side has
 a SQL `NULL` amount and difference. An explicit zero remains a value.
 Use the run ID to retrieve its report and inspect the source references.
 
+## Review saved runs in the browser
+
+The optional workspace lists saved runs by save time and run ID. Open a run from the history or enter its full ID. The run summary shows all saved outcome counts. **All groups** and **Needs review** page through the exact calculated and reported amounts and their signed differences. **Needs review** includes amount differences, missing reported totals and missing source positions. History shows 25 runs per page and new saves can shift the contents of later pages. Each results page shows up to 50 groups from the selected run.
+
+Prepare the database with `sql/001_reconciliation_history.sql` and `sql/002_reconciliation_group_results.sql`. For a database that already stores runs but lacks the reporting view, apply the second migration. Create a separate reader login as a PostgreSQL administrator. For the default local database and `public` schema, use the following grants in `psql` and set the password with `\password`.
+
+```sql
+CREATE ROLE spuer_reader LOGIN;
+\password spuer_reader
+GRANT CONNECT ON DATABASE spuer TO spuer_reader;
+GRANT USAGE ON SCHEMA public TO spuer_reader;
+GRANT SELECT ON public.reconciliation_runs, public.reconciliation_group_results TO spuer_reader;
+```
+
+For a different database or schema, adjust the grants and set the reader's search path to the history schema. Supply the reader password through your libpq configuration, such as a password file. Set `SPUER_DATABASE_URL` in the workspace process to the reader connection string. The application opens read-only transactions and expects the schema and grants to be in place.
+
+```sh
+uv sync --locked --extra postgres --extra web
+SPUER_DATABASE_URL='postgresql://spuer_reader@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres --extra web \
+  uvicorn spuer.web.app:app --host 127.0.0.1 --port 8000
+```
+
+Open [the local workspace](http://127.0.0.1:8000). The CLI continues to reconcile and retrieve reports with its own database configuration.
+
 ## Run the offline checks
 
 ```sh
@@ -164,6 +189,23 @@ The database user needs permission to create schemas. The test connection
 keeps its libpq session options and sets the search path to that schema.
 
 ```sh
-SPUER_TEST_DATABASE_URL="$SPUER_DATABASE_URL" \
-  uv run --locked --offline --extra postgres python -m pytest -m postgres
+SPUER_TEST_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres python -m pytest -m 'postgres and not web'
+```
+
+Run the web integration tests against a disposable PostgreSQL instance using a test account that can create roles and schemas. The checkout needs the `v0.1.0` commit so the tests can save a run with the released CLI.
+
+```sh
+uv sync --locked --extra postgres --extra web --group web-tests
+SPUER_TEST_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres --extra web --group web-tests \
+  python -m pytest -m 'web and not browser'
+```
+
+For the browser regression, make Node.js and the Playwright package available locally and install its Chromium and WebKit browsers. Set `NODE_PATH` to the directory containing the Playwright package if it is installed outside this repository. Use the same disposable PostgreSQL instance. The test prepares the runs and starts a loopback workspace with a temporary reader. Set `SPUER_BROWSER_SCREENSHOTS` to a directory to record screenshots.
+
+```sh
+SPUER_TEST_DATABASE_URL='postgresql://spuer:spuer@127.0.0.1:5433/spuer' \
+  uv run --locked --offline --extra postgres --extra web --group web-tests \
+  python -m pytest -m browser
 ```

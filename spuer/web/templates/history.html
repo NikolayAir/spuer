@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Saved runs{% endblock %}
+{% block content %}
+  <div class="page-heading history-heading" data-reading-anchor>
+    <h1>Saved runs</h1>
+    <form class="run-lookup" action="{{ url_for('open_run') }}" method="get">
+      <label for="run-id">Open by run ID</label>
+      <div class="lookup-controls">
+        <input id="run-id" name="run_id" type="text" spellcheck="false" autocomplete="off" required>
+        <input name="history_page" type="hidden" value="{{ page }}">
+        <button type="submit">Open</button>
+      </div>
+    </form>
+  </div>
+
+  {% if runs %}
+    <section class="panel history-panel" aria-label="Run history">
+      {% if page > 1 or has_next %}
+        {% set previous_url = url_for('history').include_query_params(page=page - 1) if page > 1 else none %}
+        {% set next_url = url_for('history').include_query_params(page=page + 1) if has_next else none %}
+        {% set pagination_label = 'Run history pages' %}
+        {% include 'pagination.html' %}
+      {% endif %}
+      <ul class="run-list" aria-label="Saved runs, newest first">
+        {% for run in runs %}
+          <li data-reading-anchor>
+            <a class="run-link" href="{{ url_for('inspect_run', run_id=run.run_id).include_query_params(history_page=page) }}">
+              <span class="run-time"><span class="field-label">Saved at</span> <time datetime="{{ run.saved_at.isoformat() }}">{{ run.saved_at | save_time }}</time></span>
+              <span class="run-identifier"><span class="field-label">Run ID</span> <code>{{ run.run_id }}</code></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-5-5 5 5-5 5"/></svg>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% else %}
+    <section class="panel message" aria-labelledby="no-runs" data-reading-anchor>
+      <h2 id="no-runs">No saved runs</h2>
+      <p>Save a reconciliation with the CLI using <code>--save</code>, then return to this page.</p>
+    </section>
+  {% endif %}
+{% endblock %}

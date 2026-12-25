@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+{% block title %}Saved run{% endblock %}
+{% block head %}
+  <script>
+    (() => {
+      const fragment = location.hash;
+      if (!new URLSearchParams(fragment.slice(1)).has("results")) return;
+
+      // The page can accept input before the deferred results script loads.
+      const listeners = new AbortController();
+      const cancelReveal = event => {
+        if (!event.isTrusted) return;
+        listeners.abort();
+        if (location.hash === fragment) {
+          const url = new URL(location.href);
+          url.hash = "";
+          history.replaceState(history.state, "", url);
+        }
+      };
+      for (const event of ["keydown", "pointerdown", "wheel", "focusin"]) {
+        document.addEventListener(event, cancelReveal, { capture: true, passive: true, signal: listeners.signal });
+      }
+      document.addEventListener("DOMContentLoaded", () => listeners.abort(), { once: true });
+    })();
+  </script>
+{% endblock %}
+{% block content %}
+  <a class="back-link" href="{{ url_for('history').include_query_params(page=history_page) }}">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H5m5 5-5-5 5-5"/></svg>
+    Run history
+  </a>
+  <header class="page-heading run-heading" data-reading-anchor>
+    <h1>Saved run</h1>
+    <dl class="run-meta">
+      <div><dt>Saved at</dt><dd><time datetime="{{ run.saved_at.isoformat() }}">{{ run.saved_at | save_time }}</time></dd></div>
+      <div><dt>Run ID</dt><dd><code>{{ run.run_id }}</code></dd></div>
+    </dl>
+  </header>
+
+  <section class="panel summary" aria-labelledby="summary-heading" data-reading-anchor>
+    <h2 id="summary-heading">Run summary <span>{{ run.summary.groups }} {{ 'group' if run.summary.groups == 1 else 'groups' }}</span></h2>
+    <dl class="outcome-counts">
+    {% for status, label in outcome_labels.items() %}
+      <div class="outcome-count {{ status }}">
+        <dt>{{ label }}</dt>
+        <dd>{{ run.summary[status] }}</dd>
+      </div>
+    {% endfor %}
+    </dl>
+  </section>
+
+  <section class="panel results" id="group-results" aria-labelledby="results-heading">
+    {% set result_url = url_for('inspect_run', run_id=run.run_id).include_query_params(history_page=history_page) %}
+    <div class="results-toolbar" data-reading-anchor>
+      <h2 id="results-heading">Group results</h2>
+      <nav class="views" aria-label="Group selection">
+        <a id="all-groups" href="{{ result_url }}#all-groups"{% if view == 'all' %} aria-current="true"{% endif %}>All groups</a>
+        <a id="needs-review" href="{{ result_url.include_query_params(view='needs-review') }}#needs-review"{% if view == 'needs-review' %} aria-current="true"{% endif %}>Needs review</a>
+      </nav>
+    </div>
+    <div class="results-content">
+      <div class="results-info" data-reading-anchor>
+        <p class="selection-count" id="selection-count" tabindex="-1">
+        {% if groups %}
+          Showing {{ first_group }}–{{ last_group }} of {{ selected_count }} {{ 'group' if selected_count == 1 else 'groups' }}
+        {% else %}
+          0 groups in this selection
+        {% endif %}
+        </p>
+        {% if groups %}<p class="table-hint">Scroll across to compare amounts</p>{% endif %}
+      </div>
+      {% if page > 1 or has_next %}
+        {% set previous_url = result_url.include_query_params(view=view, page=page - 1) ~ '#selection-count' if page > 1 else none %}
+        {% set next_url = result_url.include_query_params(view=view, page=page + 1) ~ '#selection-count' if has_next else none %}
+        {% set pagination_label = 'Group result pages' %}
+        {% include 'pagination.html' %}
+      {% endif %}
+      {% if groups %}
+        <div class="table-region" tabindex="0" role="region" aria-label="Scrollable group results">
+          <table>
+            <caption class="visually-hidden">Amounts for the selected reconciliation groups</caption>
+            <thead>
+              <tr data-reading-anchor>
+                <th scope="col">Fund ID</th>
+                <th scope="col">Reporting date</th>
+                <th scope="col">Currency</th>
+                <th scope="col">Outcome</th>
+                <th scope="col" class="amount">Calculated</th>
+                <th scope="col" class="amount">Reported</th>
+                <th scope="col" class="amount">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for group in groups %}
+              <tr data-reading-anchor>
+                <th scope="row" class="fund">{{ group.fund_id }}</th>
+                <td class="date">{{ group.as_of }}</td>
+                <td>{{ group.currency }}</td>
+                <td><span class="outcome {{ group.status }}">{{ outcome_labels[group.status] }}</span></td>
+                {% for value in (group.calculated_total, group.reported_total, group.difference) %}
+                  <td class="amount">{% if value is none %}<span class="missing">Missing</span>{% else %}{{ value | amount(signed=loop.last) }}{% endif %}</td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if page > 1 or has_next %}
+          {% set pagination_label = 'Group result pages after table' %}
+          {% include 'pagination.html' %}
+        {% endif %}
+      {% else %}
+        <p class="empty-selection" data-reading-anchor>No groups need review.</p>
+      {% endif %}
+    </div>
+  </section>
+  <script defer src="{{ url_for('static', path='results.js') }}"></script>
+{% endblock %}
